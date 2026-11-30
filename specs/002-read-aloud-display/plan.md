@@ -1,36 +1,41 @@
 # Implementation Plan: Read-Aloud Display
 
-**Branch**: `002-read-aloud-display` | **Date**: 2026-08-27 | **Spec**: [spec.md](./spec.md)
+**Branch**: `002-read-aloud-display` | **Date**: 2026-11-30 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/002-read-aloud-display/spec.md`
 
 ## Summary
 
-Rewrite Lore from scratch as a TUI-only read-aloud display tool for dungeon masters. The DM browses content (areas, NPCs, groups, objects) via an interactive Textual TUI. All text is read-aloud ready — formatted for natural reading during tabletop sessions. The TUI supports mouse-driven navigation, clickable type filters, and real-time search across all entry types. Implementation follows TDD with tests written alongside each component.
+Lore is a TUI-only read-aloud display tool for dungeon masters. The DM browses content (areas, NPCs, groups, objects) in a fast terminal interface, filters by type, searches by name or tag, and reads the selected entry in a styled pane. The application is written in Rust with Ratatui and Crossterm. It is a native, offline, single-binary application.
+
+The original Python/Textual implementation was replaced by this Rust port in November 2026. The user-visible behavior in `spec.md` is unchanged; this plan records the Rust architecture and the migration work.
 
 ## Technical Context
 
-**Language/Version**: Python 3.10+
+**Language/Version**: Rust 1.88+ (edition 2024)
 
 **Primary Dependencies**:
-- `rich` — Terminal formatting and rendering
-- `textual` — TUI framework
-- `python-frontmatter` — Markdown frontmatter parsing
-- `pyyaml` — YAML file parsing
-- `markdown` — Markdown rendering
+- `ratatui` 0.30 — terminal layout, widgets, and rendering
+- `crossterm` (re-exported by ratatui) — terminal input, mouse capture, raw mode
+- `pulldown-cmark` — Markdown parsing for the content pane
+- `serde`, `serde_json`, `serde_yaml` — frontmatter, YAML, and JSON parsing
+- `regex` — read-aloud/DM section detection
+- `dirs` — home directory discovery
+- `unicode-width` — display-width calculations for wrapping
+- `thiserror` — typed loader errors
 
 **Dev Dependencies**:
-- `pytest` + `pytest-cov` — Testing
-- `textual-dev` — TUI dev tools (live reload, debugger)
-- `pyinstaller` — Build standalone executables
+- `cargo test` — unit and integration tests
+- `tempfile` — filesystem fixtures
+- Ratatui `TestBackend` — headless TUI rendering tests
 
-**Storage**: Local files in `~/.lore/content/{areas,npcs,groups,objects}/`
+**Storage**: Local files in `~/.lore/content/{areas,npcs,groups,objects}/`; theme preference in `~/.lore/config.json`
 
-**Testing**: `pytest` with `pytest-cov`
+**Testing**: `cargo test` (unit tests in modules, integration tests in `tests/tui.rs`)
 
 **Target Platform**: Cross-platform terminal (Windows, macOS, Linux)
 
-**Project Type**: TUI desktop application
+**Project Type**: Native TUI desktop application
 
 **Performance Goals**: Entry selection < 1s, search filter < 500ms
 
@@ -46,7 +51,7 @@ Rewrite Lore from scratch as a TUI-only read-aloud display tool for dungeon mast
 3. **Read-aloud ready** — Content formatted for immersive reading, not editing.
 4. **Offline-first** — All data is local files. No network required.
 
-All principles satisfied. No violations.
+All principles satisfied. The Rust port removes the Python runtime and ships as one native binary, which strengthens the speed and offline-first principles.
 
 ## Project Structure
 
@@ -56,113 +61,105 @@ All principles satisfied. No violations.
 specs/002-read-aloud-display/
 ├── spec.md              # Feature specification
 ├── plan.md              # This file
-└── tasks.md             # Task list (created by /speckit.tasks)
+├── tasks.md             # Task list
+└── checklists/
+    └── requirements.md  # Specification quality checklist
 ```
 
 ### Source Code (repository root)
 
 ```text
-src/lore/
-├── __init__.py              # Package version
-├── tui.py                   # Textual TUI application
-├── core/
-│   ├── __init__.py
-│   ├── config.py            # Path management (~/.lore/)
-│   ├── models.py            # LoreEntry dataclass
-│   ├── loader.py            # File parsing (MD/YAML/JSON) + entry loading
-│   └── display.py           # Rich-based rendering for TUI content pane
+src/
+├── main.rs              # CLI argument parsing and entry point
+├── lib.rs               # Terminal setup and event loop
+├── app.rs               # Application state, filtering, search, input handling
+├── config.rs            # Paths and persisted theme
+├── content.rs           # Read-Aloud/DM section splitting
+├── loader.rs            # Markdown/YAML/JSON parsing and entry loading
+├── markdown.rs          # Markdown-to-ratatui renderer
+├── model.rs             # EntryType and LoreEntry
+├── theme.rs             # Light/dark palettes
+└── ui.rs                # Ratatui layout and widgets
 
 tests/
-├── integration/
-│   └── test_tui.py          # TUI integration tests
-└── unit/
-    ├── test_loader.py       # File parsing tests
-    ├── test_models.py       # Model validation tests
-    └── test_display.py      # Display rendering tests
+├── tui.rs               # Headless TestBackend integration tests
+└── fixtures/content/    # Sample areas, NPCs, groups, objects
 
-.github/
-└── workflows/
-    └── release.yml          # Build + release on tag push
+.github/workflows/
+└── release.yml          # Cargo build + release on tag push
 
-lore.spec                    # PyInstaller spec (shared)
+Cargo.toml
 ```
 
-**Structure Decision**: Single project layout. TUI is the only interface. Core modules (config, models, loader, display) are shared and independently testable.
+**Structure Decision**: Single binary crate with a library target. The library exposes the state machine and renderer so integration tests can drive them without a real terminal. Core modules (model, config, loader, content, markdown) are independently testable.
 
 ## Implementation Phases
 
 ### Phase 1: Core Foundation (TDD)
 
-Build the data layer and file parsing — the foundation everything else depends on.
+| Step | What | Tests |
+|------|------|-------|
+| 1.1 | `EntryType`/`LoreEntry` with validation | `model.rs` unit tests |
+| 1.2 | `Config` paths and theme persistence | `config.rs` unit tests |
+| 1.3 | Markdown/YAML/JSON parsing | `loader.rs` unit tests |
+| 1.4 | `load_all_entries`, `load_entries_by_type`, `find_entry_by_name` | `loader.rs` unit tests |
+| 1.5 | Read-Aloud/DM section splitting | `content.rs` unit tests |
 
-| Step | What | Tests First |
-|------|------|-------------|
-| 1.1 | `LoreEntry` dataclass with validation | `test_models.py` |
-| 1.2 | Config paths (`~/.lore/content/`) | `test_config.py` |
-| 1.3 | File parsers (Markdown, YAML, JSON) | `test_loader.py` |
-| 1.4 | `load_all_entries()` and `find_entry_by_name()` | `test_loader.py` |
-
-**Exit criteria**: All unit tests pass. Can parse sample content files into `LoreEntry` objects.
+**Exit criteria**: `cargo test` passes for model, config, loader, and content.
 
 ### Phase 2: Display Layer (TDD)
 
-Build the Rich-based rendering used by the TUI content pane.
+| Step | What | Tests |
+|------|------|-------|
+| 2.1 | Markdown renderer with headings/emphasis/lists/code | `markdown.rs` unit tests |
+| 2.2 | Light/dark palette tokens | `theme.rs` unit tests |
+| 2.3 | Word-wrap height helpers for callout sizing | `ui.rs` unit tests |
 
-| Step | What | Tests First |
-|------|------|-------------|
-| 2.1 | `render_entry()` — single entry display | `test_display.py` |
-| 2.2 | `render_list()` — typed list display | `test_display.py` |
+**Exit criteria**: Styled lines render with correct text after stripping markup.
 
-**Exit criteria**: Can render entries and lists to terminal with proper formatting.
+### Phase 3: TUI — Browse and Select (MVP)
 
-### Phase 3: TUI — Browse and Select (TDD) 🎯 MVP
+| Step | What | Tests |
+|------|------|-------|
+| 3.1 | Header, clickable tabs, sidebar, content pane, footer | `tests/tui.rs` |
+| 3.2 | Entry list with icons and selection | `tests/tui.rs` |
+| 3.3 | Read-Aloud callout and DM-reference strip | `tests/tui.rs` |
+| 3.4 | Variants section | `tests/tui.rs` |
+| 3.5 | Mouse click entry selection and tab filtering | `tests/tui.rs` |
 
-Build the Textual TUI with core interaction features.
-
-| Step | What | Tests First |
-|------|------|-------------|
-| 3.1 | Basic layout (sidebar + content pane) | `test_tui.py` |
-| 3.2 | Entry list with mouse click selection | `test_tui.py` |
-| 3.3 | Clickable type filter buttons | `test_tui.py` |
-| 3.4 | Content pane with formatted display | `test_tui.py` |
-
-**Exit criteria**: TUI launches, shows entries, supports click selection and type filtering.
+**Exit criteria**: TUI renders entries, read-aloud text, and responds to mouse clicks.
 
 ### Phase 4: Search (TDD)
 
-Add real-time search across all entry types.
+| Step | What | Tests |
+|------|------|-------|
+| 4.1 | Search input and `/` focus | `app.rs` unit tests |
+| 4.2 | Real-time filter by name and tag across all types | `app.rs`, `tests/tui.rs` |
+| 4.3 | Empty results state | `tests/tui.rs` |
+| 4.4 | Exact-match ranking | `app.rs` unit tests |
 
-| Step | What | Tests First |
-|------|------|-------------|
-| 4.1 | Search input widget | `test_tui.py` |
-| 4.2 | Real-time filter by name and tags | `test_tui.py` |
-| 4.3 | Empty results state | `test_tui.py` |
-
-**Exit criteria**: Search works across all types in real time.
+**Exit criteria**: Search filters instantly and restores the full list when cleared.
 
 ### Phase 5: Polish & Edge Cases
 
-| Step | What |
-|------|------|
-| 5.1 | Empty content directory message |
-| 5.2 | Invalid frontmatter warnings |
-| 5.3 | Duplicate name handling |
-| 5.4 | Special character search handling |
-
-**Exit criteria**: All edge cases from spec handled gracefully.
+| Step | What | Tests |
+|------|------|-------|
+| 5.1 | Empty content directory message | `tests/tui.rs` |
+| 5.2 | Invalid frontmatter warnings (skip, don't crash) | `loader.rs`, `tests/tui.rs` |
+| 5.3 | Duplicate-name priority in `find_entry_by_name` | `loader.rs` unit tests |
+| 5.4 | Special characters treated literally | `app.rs` unit tests |
+| 5.5 | Help overlay, theme toggle, reload | `tests/tui.rs` |
 
 ### Phase 6: Distribution
 
-Build standalone executables and set up automated releases.
-
 | Step | What |
 |------|------|
-| 6.1 | PyInstaller spec for Windows exe |
-| 6.2 | PyInstaller spec for Linux binary |
-| 6.3 | GitHub Actions workflow for automated builds |
-| 6.4 | GitHub Releases setup with binary uploads |
+| 6.1 | Release profile (LTO, strip, single codegen unit) |
+| 6.2 | GitHub Actions Cargo build for Windows and Linux |
+| 6.3 | GitHub Releases with binary uploads |
+| 6.4 | README and CHANGELOG updated for the Rust binary |
 
-**Exit criteria**: `pyinstaller` produces working exe (Windows) and binary (Linux). GitHub Actions builds and uploads on tag push.
+**Exit criteria**: `cargo build --release` produces a working binary; GitHub Actions builds and uploads on tag push.
 
 ## Build Order
 
@@ -170,12 +167,13 @@ Build standalone executables and set up automated releases.
 Phase 1 (Core) → Phase 2 (Display) → Phase 3 (TUI) → Phase 4 (Search) → Phase 5 (Polish) → Phase 6 (Distribution)
 ```
 
-Each phase is independently testable. The TUI (Phase 3) is the first user-facing deliverable. Distribution (Phase 6) happens after the TUI is complete and polished.
+Each phase is independently testable. The TUI is the first user-facing deliverable.
 
 ## Risk Areas
 
 | Risk | Mitigation |
 |------|-----------|
-| Textual learning curve | Start with minimal TUI, iterate |
-| Frontmatter parsing edge cases | Comprehensive test fixtures |
-| Cross-platform path handling | Use `pathlib.Path` throughout |
+| Markdown presentation differences from Rich/Textual | Dedicated renderer tests for headings, emphasis, lists, code, quotes, rules |
+| Mouse hit-testing drift after resize | Layout rectangles are recorded during each draw and used for hit-testing |
+| Frontmatter parsing edge cases | Fixtures for YAML, JSON, missing frontmatter, unclosed frontmatter, invalid types |
+| Cross-platform paths | `PathBuf` throughout; `dirs` for the home directory |

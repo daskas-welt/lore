@@ -1,16 +1,42 @@
 # Dependencies
 node_modules/
 
-# Build output
-dist/
+# Rust build output
+target/
+debug/
+release/
+*.rs.bk
+*.rlib
+*.prof*
 
-# Python
+# Python (developer scripts only)
 __pycache__/
 *.pyc
 *.pyo
+.venv/
+venv/
 *.egg-info/
 .eggs/
 *.egg
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Build output
+dist/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+
+# Local config and logs
+.env
+.env.*
+*.log
+
+# Superpowers scratch
+.superpowers/

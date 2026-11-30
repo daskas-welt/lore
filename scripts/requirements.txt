@@ -1,0 +1,2 @@
+# Optional developer utilities for extracting read-aloud text from PDFs.
+pypdf>=5.0
