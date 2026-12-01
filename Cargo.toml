@@ -1,6 +1,6 @@
 [package]
 name = "lore"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.88"
 description = "A read-aloud companion for Dungeon Masters - browse, search, and display ready-made descriptions at the table"

@@ -5,6 +5,12 @@ All notable changes to Lore will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-01
+
+### Fixed
+- Linux release archives now preserve the executable bit on `lore`, so `./lore` runs directly after extraction instead of failing with Permission denied
+- Release workflow now smoke-tests each built binary and verifies the packaged Linux archive before publishing
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

@@ -36,6 +36,10 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
 
+      - name: Smoke test binary
+        shell: bash
+        run: '"${{ matrix.binary }}" --version'
+
       - name: Stage artifact
         shell: bash
         run: |
@@ -56,8 +60,17 @@ jobs:
 
       - name: Package executables
         run: |
+          chmod +x lore-linux/lore
           cd lore-windows && zip -r ../lore-windows.zip . && cd ..
           cd lore-linux && tar czf ../lore-linux.tar.gz . && cd ..
+
+      - name: Verify Linux archive
+        run: |
+          rm -rf verify
+          mkdir verify
+          tar xzf lore-linux.tar.gz -C verify
+          test -x verify/lore
+          verify/lore --version
 
       - name: Create release
         uses: softprops/action-gh-release@v2
