@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.3.0] - 2026-11-30
 
+### Added
+- Inline editing of entry bodies (`e` to edit, `Ctrl+S` to save, `Esc` to cancel); Markdown frontmatter is preserved and YAML/JSON documents update their `description` or `content` field
+- Edit-mode cursor movement, multi-line insertion, deletion, and unsaved-change confirmation
+
 ### Changed
 - Rewrote Lore in Rust with [Ratatui](https://ratatui.rs/) and Crossterm; the Python/Textual implementation is retired
+- Type filters are clickable-only; the `1`-`5`, `Tab`, and `Shift+Tab` filter shortcuts were removed to match the specification
 - Native single-binary distribution for Windows and Linux via Cargo
 - Markdown rendering now uses `pulldown-cmark` with a dedicated Ratatui renderer (headings, emphasis, lists, code, quotes, rules, tables)
 - Search now always spans every entry type, matching the specification, and ranks exact/prefix name matches first

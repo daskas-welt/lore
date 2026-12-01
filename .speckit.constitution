@@ -25,6 +25,7 @@ Lore is a TUI for Dungeon Masters to quickly retrieve and read aloud description
 - Areas, NPCs, groups, objects
 - Markdown with YAML frontmatter, plus YAML and JSON files
 - TUI browsing with search, type filters, mouse and keyboard navigation
+- Inline editing and saving of entry bodies
 - Read-Aloud and DM-reference section callouts
 - Light/dark theme persisted to `~/.lore/config.json`
 

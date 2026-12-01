@@ -7,6 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::widgets::ListState;
 
 use crate::config::Config;
+use crate::editor::Editor;
 use crate::loader::{LoadResult, load_all_entries};
 use crate::model::{EntryType, LoreEntry};
 use crate::theme::ThemeMode;
@@ -35,6 +36,8 @@ pub struct App {
     pub theme: ThemeMode,
     pub should_quit: bool,
     pub show_help: bool,
+    pub editor: Option<Editor>,
+    pub status: Option<String>,
     pub layout: UiLayout,
 }
 
@@ -70,6 +73,8 @@ impl App {
             theme,
             should_quit: false,
             show_help: false,
+            editor: None,
+            status: None,
             layout: UiLayout::default(),
         };
         app.refresh();
@@ -141,26 +146,6 @@ impl App {
         self.query.clear();
         self.search_mode = false;
         self.refresh();
-    }
-
-    pub fn cycle_filter(&mut self, forward: bool) {
-        const FILTERS: [Option<EntryType>; 5] = [
-            None,
-            Some(EntryType::Area),
-            Some(EntryType::Npc),
-            Some(EntryType::Group),
-            Some(EntryType::Object),
-        ];
-        let current = FILTERS
-            .iter()
-            .position(|filter| *filter == self.filter)
-            .unwrap_or(0);
-        let next = if forward {
-            (current + 1) % FILTERS.len()
-        } else {
-            (current + FILTERS.len() - 1) % FILTERS.len()
-        };
-        self.set_filter(FILTERS[next]);
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {
@@ -235,11 +220,65 @@ impl App {
     }
 
     pub fn reload(&mut self) {
+        self.reload_selecting(None);
+        self.status = None;
+    }
+
+    fn reload_selecting(&mut self, select_path: Option<std::path::PathBuf>) {
         let LoadResult { entries, warnings } = load_all_entries(&self.config.content_dir());
         self.entries = entries;
         self.warnings = warnings;
         self.selected = 0;
+
+        if let Some(path) = select_path
+            && let Some(position) = self
+                .filtered_indices()
+                .iter()
+                .position(|&index| self.entries[index].path == path)
+        {
+            self.selected = position;
+        }
+
         self.refresh();
+    }
+
+    pub fn begin_edit(&mut self) {
+        let Some(entry) = self.selected_entry().cloned() else {
+            return;
+        };
+
+        match Editor::open(&entry) {
+            Ok(editor) => {
+                self.editor = Some(editor);
+                self.search_mode = false;
+                self.show_help = false;
+                self.status = None;
+            }
+            Err(error) => self
+                .warnings
+                .push(format!("could not edit {}: {error}", entry.path.display())),
+        }
+    }
+
+    pub fn save_editor(&mut self) {
+        let result = {
+            let Some(editor) = self.editor.as_mut() else {
+                return;
+            };
+            match editor.save() {
+                Ok(()) => Ok((editor.path.clone(), editor.name.clone())),
+                Err(error) => {
+                    editor.error = Some(error.to_string());
+                    Err(())
+                }
+            }
+        };
+
+        if let Ok((path, name)) = result {
+            self.editor = None;
+            self.reload_selecting(Some(path));
+            self.status = Some(format!("Saved {name}"));
+        }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
@@ -247,6 +286,13 @@ impl App {
             self.should_quit = true;
             return;
         }
+
+        if self.editor.is_some() {
+            self.handle_editor_key(key);
+            return;
+        }
+
+        self.status = None;
 
         if self.show_help {
             match key.code {
@@ -271,19 +317,13 @@ impl App {
             KeyCode::Char('t') => self.toggle_theme(),
             KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => self.show_help = true,
             KeyCode::Char('r') => self.reload(),
-            KeyCode::Char('1') => self.set_filter(None),
-            KeyCode::Char('2') => self.set_filter(Some(EntryType::Area)),
-            KeyCode::Char('3') => self.set_filter(Some(EntryType::Npc)),
-            KeyCode::Char('4') => self.set_filter(Some(EntryType::Group)),
-            KeyCode::Char('5') => self.set_filter(Some(EntryType::Object)),
+            KeyCode::Char('e') => self.begin_edit(),
             KeyCode::Up | KeyCode::Char('k') => self.select_previous(),
             KeyCode::Down | KeyCode::Char('j') => self.select_next(),
             KeyCode::Home => self.select_first(),
             KeyCode::End => self.select_last(),
             KeyCode::PageUp => self.scroll_content(-8),
             KeyCode::PageDown => self.scroll_content(8),
-            KeyCode::Tab => self.cycle_filter(true),
-            KeyCode::BackTab => self.cycle_filter(false),
             KeyCode::Esc => {
                 if !self.query.is_empty() {
                     self.query.clear();
@@ -292,6 +332,53 @@ impl App {
                     self.search_mode = false;
                 }
             }
+            _ => {}
+        }
+    }
+
+    fn handle_editor_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            if key.code == KeyCode::Char('s') {
+                self.save_editor();
+            }
+            return;
+        }
+
+        if key.code == KeyCode::Esc {
+            let discard = match self.editor.as_mut() {
+                Some(editor) if editor.dirty && !editor.confirm_discard => {
+                    editor.confirm_discard = true;
+                    false
+                }
+                _ => true,
+            };
+            if discard {
+                self.editor = None;
+                self.status = Some("Editing cancelled".to_string());
+            }
+            return;
+        }
+
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+
+        match key.code {
+            KeyCode::Char(character) if !key.modifiers.contains(KeyModifiers::ALT) => {
+                editor.insert_char(character);
+            }
+            KeyCode::Enter => editor.newline(),
+            KeyCode::Backspace => editor.backspace(),
+            KeyCode::Delete => editor.delete(),
+            KeyCode::Left => editor.move_left(),
+            KeyCode::Right => editor.move_right(),
+            KeyCode::Up => editor.move_up(),
+            KeyCode::Down => editor.move_down(),
+            KeyCode::Home => editor.home(),
+            KeyCode::End => editor.end(),
+            KeyCode::PageUp => editor.page_up(),
+            KeyCode::PageDown => editor.page_down(),
+            KeyCode::Tab => editor.insert_str("    "),
             _ => {}
         }
     }
@@ -323,6 +410,11 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.editor.is_some() {
+            return;
+        }
+        self.status = None;
+
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 if contains(self.layout.list, mouse.column, mouse.row) {
@@ -436,6 +528,25 @@ mod tests {
         }
     }
 
+    fn ctrl(code: KeyCode) -> KeyEvent {
+        KeyEvent {
+            code,
+            modifiers: KeyModifiers::CONTROL,
+            kind: KeyEventKind::Press,
+            state: KeyEventState::NONE,
+        }
+    }
+
+    fn app_with_file(contents: &str) -> (App, tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let content_dir = tmp.path().join("content");
+        std::fs::create_dir_all(content_dir.join("areas")).unwrap();
+        let path = content_dir.join("areas/entry.md");
+        std::fs::write(&path, contents).unwrap();
+        let config = Config::at(tmp.path().join(".lore")).with_content_dir(&content_dir);
+        (App::new(config), tmp, path)
+    }
+
     #[test]
     fn starts_on_the_first_entry() {
         let app = app();
@@ -540,12 +651,64 @@ mod tests {
     }
 
     #[test]
-    fn number_keys_switch_filters() {
+    fn type_filter_shortcuts_are_ignored() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('3')));
-        assert_eq!(app.filter, Some(EntryType::Npc));
-        app.handle_key(key(KeyCode::Char('1')));
+        for character in ['1', '2', '3', '4', '5'] {
+            app.handle_key(key(KeyCode::Char(character)));
+            assert_eq!(app.filter, None);
+        }
+        app.handle_key(key(KeyCode::Tab));
         assert_eq!(app.filter, None);
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.filter, None);
+    }
+
+    #[test]
+    fn edit_key_reports_missing_source_file() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('e')));
+        assert!(app.editor.is_none());
+        assert!(
+            app.warnings
+                .iter()
+                .any(|warning| warning.contains("could not edit"))
+        );
+    }
+
+    #[test]
+    fn edit_mode_saves_and_reloads_the_entry() {
+        let (mut app, _tmp, path) = app_with_file("---\nname: Entry\ntype: area\n---\nOld body.\n");
+
+        app.handle_key(key(KeyCode::Char('e')));
+        assert!(app.editor.is_some());
+        app.handle_key(key(KeyCode::End));
+        app.handle_key(key(KeyCode::Char('!')));
+        assert!(app.editor.as_ref().unwrap().dirty);
+
+        app.handle_key(ctrl(KeyCode::Char('s')));
+        assert!(app.editor.is_none());
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("Old body.!"));
+        assert!(raw.contains("name: Entry"));
+        assert!(app.selected_entry().unwrap().content.contains("Old body.!"));
+        assert!(app.status.as_deref().unwrap_or_default().contains("Saved"));
+    }
+
+    #[test]
+    fn escape_requires_confirmation_before_discarding_edits() {
+        let (mut app, _tmp, _path) =
+            app_with_file("---\nname: Entry\ntype: area\n---\nOld body.\n");
+
+        app.handle_key(key(KeyCode::Char('e')));
+        app.handle_key(key(KeyCode::End));
+        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.editor.is_some());
+        assert!(app.editor.as_ref().unwrap().confirm_discard);
+
+        app.handle_key(key(KeyCode::Esc));
+        assert!(app.editor.is_none());
     }
 
     #[test]

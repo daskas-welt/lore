@@ -54,7 +54,7 @@
 - [x] T011 [US1] Render header, tabs, sidebar, search box, content pane, and footer in `src/ui.rs`
 - [x] T012 [US1] Render the Read-Aloud callout, DM-reference strip, tags, and variants in `src/ui.rs`
 - [x] T013 [US1] Implement mouse click selection, clickable tabs, and mouse-wheel scrolling in `src/app.rs`
-- [x] T014 [US1] Implement keyboard navigation, type shortcuts, help overlay, theme toggle, and reload in `src/app.rs`
+- [x] T014 [US1] Implement keyboard navigation, help overlay, theme toggle, and reload in `src/app.rs`
 - [x] T015 [US1] Wire terminal setup, mouse capture, event loop, and restore in `src/lib.rs` and `src/main.rs`
 
 **Checkpoint**: TUI launches, lists entries, shows read-aloud content, and supports mouse and keyboard selection.
@@ -126,4 +126,11 @@
 - TDD enforced: write the test first, watch it fail, then implement
 - Commit after each logical group
 - Stop at any checkpoint to validate independently
-- TUI is view-only: no editing, no raw view
+- TUI supports inline editing and saving; no raw source view
+
+---
+
+## Phase 7: Convergence
+
+- [x] T033 Implement inline editing and saving for entry content in the TUI, replacing the view-only behavior and persisting changes to the entry's source file, per spec Clarifications 2026-08-27 (read-write) (missing)
+- [x] T034 Remove the `1`-`5`, `Tab`, and `Shift+Tab` type-filter shortcuts so type filters are clickable-only, and update the help overlay, footer, README, and tests, per spec Clarifications 2026-08-27 (clickable buttons only) (contradicts)

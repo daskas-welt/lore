@@ -195,6 +195,11 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
 fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
     app.layout.content = area;
 
+    if app.editor.is_some() {
+        draw_editor(frame, area, app, palette);
+        return;
+    }
+
     let Some(entry) = app.selected_entry().cloned() else {
         draw_placeholder(frame, area, app, palette);
         return;
@@ -344,6 +349,92 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
     }
 }
 
+fn draw_editor(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
+    let Some(editor) = app.editor.as_mut() else {
+        return;
+    };
+
+    let has_message = editor.error.is_some() || editor.confirm_discard;
+    let [editor_area, message_area] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(if has_message { 1 } else { 0 }),
+    ])
+    .areas(area);
+
+    let dirty_marker = if editor.dirty { " *" } else { "" };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(palette.accent))
+        .title(Span::styled(
+            format!(
+                " Editing · {}{} · Ctrl+S save · Esc cancel ",
+                editor.name, dirty_marker
+            ),
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(editor_area);
+    frame.render_widget(block, editor_area);
+
+    editor.ensure_visible(inner.height, inner.width);
+    let visible_lines: Vec<Line<'static>> = editor
+        .lines
+        .iter()
+        .enumerate()
+        .skip(editor.scroll)
+        .take(inner.height as usize)
+        .map(|(index, line)| {
+            let style = if index == editor.row {
+                Style::default()
+                    .fg(palette.primary_foreground)
+                    .bg(palette.primary)
+            } else {
+                Style::default().fg(palette.foreground)
+            };
+            Line::from(Span::styled(line.clone(), style))
+        })
+        .collect();
+    frame.render_widget(
+        Paragraph::new(visible_lines).scroll((0, editor.hscroll)),
+        inner,
+    );
+
+    if inner.height > 0
+        && editor.row >= editor.scroll
+        && editor.row < editor.scroll + inner.height as usize
+    {
+        let column = editor.col.min(editor.lines[editor.row].chars().count());
+        let start = (editor.hscroll as usize).min(column);
+        let prefix: String = editor.lines[editor.row]
+            .chars()
+            .skip(start)
+            .take(column - start)
+            .collect();
+        let x = inner.x + UnicodeWidthStr::width(prefix.as_str()) as u16;
+        let y = inner.y + (editor.row - editor.scroll) as u16;
+        frame.set_cursor_position((x.min(inner.right().saturating_sub(1)), y));
+    }
+
+    if let Some(error) = &editor.error {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                error.clone(),
+                Style::default().fg(palette.error),
+            ))),
+            message_area,
+        );
+    } else if editor.confirm_discard {
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "Unsaved changes — press Esc again to discard, Ctrl+S to save.",
+                Style::default().fg(palette.warning),
+            ))),
+            message_area,
+        );
+    }
+}
+
 fn draw_placeholder(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
     let (title, lines): (&str, Vec<Line<'static>>) = if app.entries.is_empty() {
         (
@@ -410,23 +501,42 @@ fn draw_placeholder(frame: &mut Frame, area: Rect, app: &App, palette: Palette) 
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
-    let mut spans = vec![
-        Span::styled(" q ", Style::default().fg(palette.accent)),
-        Span::styled("Quit  ", Style::default().fg(palette.muted)),
-        Span::styled("/ ", Style::default().fg(palette.accent)),
-        Span::styled("Search  ", Style::default().fg(palette.muted)),
-        Span::styled("↑↓ ", Style::default().fg(palette.accent)),
-        Span::styled("Move  ", Style::default().fg(palette.muted)),
-        Span::styled("PgUp/PgDn ", Style::default().fg(palette.accent)),
-        Span::styled("Scroll  ", Style::default().fg(palette.muted)),
-        Span::styled("t ", Style::default().fg(palette.accent)),
-        Span::styled("Theme  ", Style::default().fg(palette.muted)),
-        Span::styled("h ", Style::default().fg(palette.accent)),
-        Span::styled("Help", Style::default().fg(palette.muted)),
-    ];
+    let mut spans = if app.editor.is_some() {
+        vec![
+            Span::styled(" Ctrl+S ", Style::default().fg(palette.accent)),
+            Span::styled("Save  ", Style::default().fg(palette.muted)),
+            Span::styled("Esc ", Style::default().fg(palette.accent)),
+            Span::styled("Cancel  ", Style::default().fg(palette.muted)),
+            Span::styled("←↑↓→ ", Style::default().fg(palette.accent)),
+            Span::styled("Move  ", Style::default().fg(palette.muted)),
+            Span::styled("type ", Style::default().fg(palette.accent)),
+            Span::styled("Edit", Style::default().fg(palette.muted)),
+        ]
+    } else {
+        vec![
+            Span::styled(" q ", Style::default().fg(palette.accent)),
+            Span::styled("Quit  ", Style::default().fg(palette.muted)),
+            Span::styled("/ ", Style::default().fg(palette.accent)),
+            Span::styled("Search  ", Style::default().fg(palette.muted)),
+            Span::styled("↑↓ ", Style::default().fg(palette.accent)),
+            Span::styled("Move  ", Style::default().fg(palette.muted)),
+            Span::styled("e ", Style::default().fg(palette.accent)),
+            Span::styled("Edit  ", Style::default().fg(palette.muted)),
+            Span::styled("t ", Style::default().fg(palette.accent)),
+            Span::styled("Theme  ", Style::default().fg(palette.muted)),
+            Span::styled("h ", Style::default().fg(palette.accent)),
+            Span::styled("Help", Style::default().fg(palette.muted)),
+        ]
+    };
 
-    if app.theme == crate::theme::ThemeMode::Dark {
+    if app.theme == crate::theme::ThemeMode::Dark && app.editor.is_none() {
         spans.push(Span::styled("  · dark", Style::default().fg(palette.muted)));
+    }
+    if let Some(status) = &app.status {
+        spans.push(Span::styled(
+            format!("  ✓ {status}"),
+            Style::default().fg(palette.success),
+        ));
     }
     if !app.warnings.is_empty() {
         spans.push(Span::styled(
@@ -442,7 +552,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
 }
 
 fn draw_help(frame: &mut Frame, app: &mut App, palette: Palette) {
-    let area = centered(frame.area(), 72, 26);
+    let area = centered(frame.area(), 72, 30);
     app.layout.help = Some(area);
 
     frame.render_widget(Clear, area);
@@ -471,12 +581,21 @@ fn draw_help(frame: &mut Frame, app: &mut App, palette: Palette) {
         help_line("/", "search by name or tag across all types", palette),
         help_line("Enter / Esc", "leave search / clear search", palette),
         help_line(
-            "1-5 or click",
+            "click tabs",
             "All / Areas / NPCs / Groups / Objects",
             palette,
         ),
-        help_line("Tab / Shift+Tab", "cycle type filters", palette),
         help_line("PgUp / PgDn", "scroll the read-aloud text", palette),
+        Line::default(),
+        Line::from(Span::styled(
+            "Editing",
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        help_line("e", "edit the selected entry", palette),
+        help_line("Ctrl+S", "save changes to the source file", palette),
+        help_line("Esc", "cancel editing (press twice to discard)", palette),
         Line::default(),
         Line::from(Span::styled(
             "General",

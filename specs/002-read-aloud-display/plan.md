@@ -6,7 +6,7 @@
 
 ## Summary
 
-Lore is a TUI-only read-aloud display tool for dungeon masters. The DM browses content (areas, NPCs, groups, objects) in a fast terminal interface, filters by type, searches by name or tag, and reads the selected entry in a styled pane. The application is written in Rust with Ratatui and Crossterm. It is a native, offline, single-binary application.
+Lore is a TUI-only read-aloud display tool for dungeon masters. The DM browses content (areas, NPCs, groups, objects) in a fast terminal interface, filters by type, searches by name or tag, and reads the selected entry in a styled pane. The DM can also edit an entry body in place and save it back to the source file. The application is written in Rust with Ratatui and Crossterm. It is a native, offline, single-binary application.
 
 The original Python/Textual implementation was replaced by this Rust port in November 2026. The user-visible behavior in `spec.md` is unchanged; this plan records the Rust architecture and the migration work.
 
@@ -126,8 +126,9 @@ Cargo.toml
 | 3.3 | Read-Aloud callout and DM-reference strip | `tests/tui.rs` |
 | 3.4 | Variants section | `tests/tui.rs` |
 | 3.5 | Mouse click entry selection and tab filtering | `tests/tui.rs` |
+| 3.6 | Inline editor with save/cancel and source-file persistence | `editor.rs`, `tests/tui.rs` |
 
-**Exit criteria**: TUI renders entries, read-aloud text, and responds to mouse clicks.
+**Exit criteria**: TUI renders entries, read-aloud text, responds to mouse clicks, and saves edits.
 
 ### Phase 4: Search (TDD)
 

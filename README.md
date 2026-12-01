@@ -7,7 +7,7 @@ A read-aloud companion for Dungeon Masters. Browse, search, and display ready-ma
 
 ![Lore TUI - NPC detail view with tags, description, and variants](docs/screenshot.png)
 
-> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, read-aloud callout, DM-reference strip, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the bottom bar shows `q Quit`, `/ Search`, `h Help`, and `t Theme`.
+> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, read-aloud callout, DM-reference strip, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the bottom bar shows `q Quit`, `/ Search`, `e Edit`, `h Help`, and `t Theme`.
 
 ## About
 
@@ -18,8 +18,9 @@ Lore is a text-based tool for DMs who want instant access to read-aloud descript
 - Search across all entries by name or tag in real time
 - Styled read-aloud display: `Read-Aloud:` as a gold italic callout, `Atmosphere` / `Hazards` / `Hooks` / `Sounds` as a pinned DM-reference strip
 - Full markdown rendering for the rest of the body
-- Filter by category with clickable tabs or number keys
+- Filter by category with clickable tabs
 - Mouse and keyboard navigation
+- Inline editing with `Ctrl+S` saving back to the source file
 - Light and dark themes persisted to `~/.lore/config.json`
 
 **What it is not:**
@@ -73,13 +74,14 @@ lore --content-dir ./my-campaign
 
 | Key | Action |
 |-----|--------|
-| `1`–`5` | Switch tabs (All, Areas, NPCs, Groups, Objects) |
-| `Tab` / `Shift+Tab` | Cycle type filters |
+| Click tab | Filter by All, Areas, NPCs, Groups, Objects |
 | `up` / `down` or `j` / `k` | Navigate entry list |
 | `PgUp` / `PgDn` | Scroll the entry text |
 | `/` | Focus search |
 | `Enter` | Leave search |
 | `Esc` | Clear search / close help |
+| `e` | Edit the selected entry |
+| `Ctrl+S` | Save edits to the source file |
 | `t` | Toggle light/dark theme |
 | `r` | Reload content from disk |
 | `h` / `?` / `F1` | Help |
@@ -90,6 +92,15 @@ Mouse clicks select entries and switch tabs. The scroll wheel moves the list or 
 ### Search
 
 Type in the search box to filter by name or tag. Search always covers every entry type, so a query still finds an NPC while the Areas tab is active. Exact name matches rank first, followed by prefix matches, substring matches, and tag matches. Clearing the search restores the current type list.
+
+### Editing
+
+Press `e` on a selected entry to edit its body in place. The editor supports normal cursor movement, insertion, deletion, and multi-line text. Press `Ctrl+S` to save or `Esc` to cancel. If there are unsaved changes, the first `Esc` asks for confirmation and the second discards them.
+
+Saving writes back to the entry's original file:
+
+- Markdown files keep their YAML frontmatter intact; only the body changes.
+- YAML and JSON files keep all other keys and update their `description` (or `content`) field.
 
 ### Theme
 

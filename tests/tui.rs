@@ -81,6 +81,20 @@ fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
+fn ctrl(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::CONTROL)
+}
+
+fn app_with_file(contents: &str) -> (App, tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let content_dir = tmp.path().join("content");
+    fs::create_dir_all(content_dir.join("areas")).unwrap();
+    let path = content_dir.join("areas/forest.md");
+    fs::write(&path, contents).unwrap();
+    let config = Config::at(tmp.path().join(".lore")).with_content_dir(&content_dir);
+    (App::new(config), tmp, path)
+}
+
 fn click(app: &mut App, column: u16, row: u16) {
     app.handle_mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
@@ -211,10 +225,56 @@ fn help_overlay_is_rendered_and_closes_with_escape() {
     let screen = render(&mut app);
     assert!(screen.contains("Lore — Help"));
     assert!(screen.contains("Navigation"));
+    assert!(screen.contains("click tabs"));
+    assert!(screen.contains("edit the selected entry"));
     assert!(screen.contains("toggle light/dark theme"));
+    assert!(!screen.contains("1-5 or click"));
 
     app.handle_key(key(KeyCode::Esc));
     assert!(!app.show_help);
+}
+
+#[test]
+fn inline_editing_saves_to_the_source_file() {
+    let (mut app, _tmp, path) =
+        app_with_file("---\nname: Forest\ntype: area\ntags: [old, quiet]\n---\nOld body.\n");
+
+    let screen = render(&mut app);
+    assert!(screen.contains("Old body."));
+
+    app.handle_key(key(KeyCode::Char('e')));
+    let screen = render(&mut app);
+    assert!(screen.contains("Editing"));
+    assert!(screen.contains("Ctrl+S save"));
+
+    app.handle_key(key(KeyCode::End));
+    for character in " Updated.".chars() {
+        app.handle_key(key(KeyCode::Char(character)));
+    }
+    app.handle_key(ctrl(KeyCode::Char('s')));
+    assert!(app.editor.is_none());
+
+    let raw = fs::read_to_string(&path).unwrap();
+    assert!(raw.contains("Old body. Updated."));
+    assert!(raw.contains("tags: [old, quiet]"));
+
+    let screen = render(&mut app);
+    assert!(screen.contains("Old body. Updated."));
+    assert!(screen.contains("Saved Forest"));
+}
+
+#[test]
+fn editing_cancel_requires_confirmation_when_dirty() {
+    let (mut app, _tmp, _path) = app_with_file("---\nname: Forest\ntype: area\n---\nOld body.\n");
+
+    app.handle_key(key(KeyCode::Char('e')));
+    app.handle_key(key(KeyCode::Char('x')));
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.editor.is_some());
+    assert!(app.editor.as_ref().unwrap().confirm_discard);
+
+    app.handle_key(key(KeyCode::Esc));
+    assert!(app.editor.is_none());
 }
 
 #[test]

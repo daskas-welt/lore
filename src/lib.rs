@@ -3,6 +3,7 @@
 pub mod app;
 pub mod config;
 pub mod content;
+pub mod editor;
 pub mod loader;
 pub mod markdown;
 pub mod model;
