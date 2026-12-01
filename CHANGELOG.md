@@ -5,6 +5,20 @@ All notable changes to Lore will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Changed
+- Rewrote Lore in Rust with [Ratatui](https://ratatui.rs/) and Crossterm; the Python/Textual implementation is retired
+- Native single-binary distribution for Windows and Linux via Cargo
+- Markdown rendering now uses `pulldown-cmark` with a dedicated Ratatui renderer (headings, emphasis, lists, code, quotes, rules, tables)
+- Search now always spans every entry type, matching the specification, and ranks exact/prefix name matches first
+- Read-Aloud and DM-reference sections are stripped from the body and rendered as dedicated callout panels
+- Added a headless `TestBackend` integration suite for layout, search, mouse clicks, help, warnings, and theme persistence
+- Release workflow now builds with Cargo instead of PyInstaller
+
+### Removed
+- Python runtime, Textual dependency, PyInstaller spec, and Python application tests
+
 ## [0.2.1] - 2026-09-09
 
 ### Fixed

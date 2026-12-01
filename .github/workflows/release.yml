@@ -13,25 +13,34 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact: lore-windows.exe
+            target: x86_64-pc-windows-msvc
+            artifact: lore-windows
+            binary: target/x86_64-pc-windows-msvc/release/lore.exe
           - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
             artifact: lore-linux
+            binary: target/x86_64-unknown-linux-gnu/release/lore
     runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: "3.12"
+          targets: ${{ matrix.target }}
 
-      - name: Install dependencies
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Stage artifact
+        shell: bash
         run: |
-          pip install pyinstaller
-          pip install .
-
-      - name: Build executable
-        run: pyinstaller lore.spec
+          mkdir -p dist
+          cp "${{ matrix.binary }}" "dist/$(basename '${{ matrix.binary }}')"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -47,7 +56,7 @@ jobs:
 
       - name: Package executables
         run: |
-          cd lore-windows.exe && zip -r ../lore-windows.zip . && cd ..
+          cd lore-windows && zip -r ../lore-windows.zip . && cd ..
           cd lore-linux && tar czf ../lore-linux.tar.gz . && cd ..
 
       - name: Create release

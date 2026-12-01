@@ -1,0 +1,279 @@
+//! Integration tests for the Ratatui interface using a headless backend.
+
+use std::fs;
+
+use lore::app::App;
+use lore::config::Config;
+use lore::model::{EntryType, LoreEntry};
+use lore::theme::ThemeMode;
+use lore::{ui, ui::wrapped_height};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+
+fn entry(name: &str, entry_type: EntryType, tags: &[&str], content: &str) -> LoreEntry {
+    LoreEntry::new(name, entry_type)
+        .unwrap()
+        .with_tags(tags.iter().copied())
+        .with_content(content)
+}
+
+fn sample() -> Vec<LoreEntry> {
+    vec![
+        entry(
+            "The Whispering Forest",
+            EntryType::Area,
+            &["forest", "dangerous"],
+            "# The Whispering Forest\n\nAncient trees with silver-grey bark.\n\n**Read-Aloud**: A cold wind rustles through the canopy.\n\n**Atmosphere**: Eerie silence.\n",
+        ),
+        entry(
+            "Old Marcus",
+            EntryType::Npc,
+            &["merchant", "friendly"],
+            "A wizened merchant with a knowing smile.",
+        )
+        .with_variants([("happy", "Hello, friend!"), ("grumpy", "Go away.")]),
+        entry(
+            "City Watch",
+            EntryType::Group,
+            &["guards", "city"],
+            "Blue-cloaked guards patrolling the streets.",
+        ),
+        entry(
+            "Dragon Slayer",
+            EntryType::Object,
+            &["weapon", "legendary"],
+            "A bastard sword of ancient make.",
+        ),
+    ]
+}
+
+fn app() -> App {
+    App::with_entries(sample())
+}
+
+fn render(app: &mut App) -> String {
+    render_sized(app, 120, 40)
+}
+
+fn render_sized(app: &mut App, width: u16, height: u16) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| ui::draw(frame, app)).unwrap();
+    buffer_text(terminal.backend().buffer())
+}
+
+fn buffer_text(buffer: &Buffer) -> String {
+    let mut output = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            output.push_str(buffer[(x, y)].symbol());
+        }
+        output.push('\n');
+    }
+    output
+}
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn click(app: &mut App, column: u16, row: u16) {
+    app.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+
+#[test]
+fn renders_tabs_and_entry_list() {
+    let mut app = app();
+    let screen = render(&mut app);
+
+    assert!(screen.contains("Lore"));
+    assert!(screen.contains("All"));
+    assert!(screen.contains("Areas"));
+    assert!(screen.contains("NPCs"));
+    assert!(screen.contains("The Whispering Forest"));
+    assert!(screen.contains("Old Marcus"));
+    assert!(screen.contains("City Watch"));
+    assert!(screen.contains("Dragon Slayer"));
+}
+
+#[test]
+fn renders_selected_entry_with_read_aloud_callout() {
+    let mut app = app();
+    let screen = render(&mut app);
+
+    assert!(screen.contains("Read-Aloud"));
+    assert!(screen.contains("A cold wind rustles through the canopy."));
+    assert!(screen.contains("#forest"));
+    assert!(screen.contains("Atmosphere"));
+    assert!(screen.contains("Eerie silence."));
+}
+
+#[test]
+fn variants_render_as_a_labeled_section() {
+    let mut app = app();
+    app.select(1);
+    let screen = render(&mut app);
+
+    assert!(screen.contains("Old Marcus"));
+    assert!(screen.contains("Variants"));
+    assert!(screen.contains("Happy"));
+    assert!(screen.contains("Hello, friend!"));
+}
+
+#[test]
+fn search_filters_the_visible_list() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Char('/')));
+    for character in "forest".chars() {
+        app.handle_key(key(KeyCode::Char(character)));
+    }
+
+    let screen = render(&mut app);
+    assert!(screen.contains("The Whispering Forest"));
+    assert!(!screen.contains("Old Marcus"));
+    assert!(!screen.contains("Dragon Slayer"));
+}
+
+#[test]
+fn search_spans_all_types_even_with_a_type_filter() {
+    let mut app = app();
+    app.set_filter(Some(EntryType::Area));
+    app.set_query("dragon");
+    let screen = render(&mut app);
+
+    assert!(screen.contains("Dragon Slayer"));
+    assert!(!screen.contains("The Whispering Forest"));
+}
+
+#[test]
+fn no_matches_shows_a_helpful_empty_state() {
+    let mut app = app();
+    app.set_query("zzzz");
+    let screen = render(&mut app);
+
+    assert!(screen.contains("No matches"));
+    assert!(screen.contains("Nothing matches \"zzzz\""));
+    assert!(screen.contains("Press Esc to clear the search."));
+}
+
+#[test]
+fn empty_content_directory_explains_where_to_put_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = Config::at(tmp.path());
+    let mut app = App::with_config(Vec::new(), Vec::new(), config.clone(), ThemeMode::Light);
+    let screen = render(&mut app);
+
+    assert!(screen.contains("No content found"));
+    assert!(screen.contains("areas/"));
+    assert!(screen.contains(&config.content_dir().display().to_string()));
+}
+
+#[test]
+fn mouse_click_selects_a_list_row() {
+    let mut app = app();
+    render(&mut app);
+    let list = app.layout.list;
+
+    click(&mut app, list.x + 1, list.y + 1);
+    assert_eq!(app.selected_entry().unwrap().name, "Old Marcus");
+
+    let screen = render(&mut app);
+    assert!(screen.contains("A wizened merchant"));
+}
+
+#[test]
+fn mouse_click_on_a_tab_changes_the_filter() {
+    let mut app = app();
+    render(&mut app);
+    let tab = app.layout.tabs[2];
+
+    click(&mut app, tab.x + tab.width / 2, tab.y);
+    assert_eq!(app.filter, Some(EntryType::Npc));
+
+    let screen = render(&mut app);
+    assert!(screen.contains("Old Marcus"));
+    assert!(!screen.contains("The Whispering Forest"));
+}
+
+#[test]
+fn help_overlay_is_rendered_and_closes_with_escape() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Char('h')));
+    let screen = render(&mut app);
+    assert!(screen.contains("Lore — Help"));
+    assert!(screen.contains("Navigation"));
+    assert!(screen.contains("toggle light/dark theme"));
+
+    app.handle_key(key(KeyCode::Esc));
+    assert!(!app.show_help);
+}
+
+#[test]
+fn theme_toggle_persists_to_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = Config::at(tmp.path());
+    let mut app = App::with_config(sample(), Vec::new(), config.clone(), ThemeMode::Light);
+
+    app.toggle_theme();
+    assert_eq!(app.theme, ThemeMode::Dark);
+    assert_eq!(config.theme(), ThemeMode::Dark);
+
+    app.toggle_theme();
+    assert_eq!(app.theme, ThemeMode::Light);
+    assert_eq!(config.theme(), ThemeMode::Light);
+
+    let raw = fs::read_to_string(config.config_file()).unwrap();
+    assert!(raw.contains("light"));
+}
+
+#[test]
+fn warnings_are_surfaced_in_help_and_footer() {
+    let mut app = App::with_config(
+        sample(),
+        vec!["bad.md: invalid frontmatter".to_string()],
+        Config::at(std::env::temp_dir().join("lore-warning-test")),
+        ThemeMode::Light,
+    );
+
+    let screen = render(&mut app);
+    assert!(screen.contains("1 warning(s)"));
+
+    app.handle_key(key(KeyCode::Char('h')));
+    let screen = render(&mut app);
+    assert!(screen.contains("Skipped files"));
+    assert!(screen.contains("bad.md: invalid frontmatter"));
+}
+
+#[test]
+fn content_scrolls_with_page_keys() {
+    let long_body = (0..80)
+        .map(|index| format!("Paragraph {index}: the corridor stretches onward."))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut app = App::with_entries(vec![entry("Long Hall", EntryType::Area, &[], &long_body)]);
+
+    render(&mut app);
+    let max_scroll = app.max_content_scroll;
+    assert!(max_scroll > 0);
+
+    app.handle_key(key(KeyCode::PageDown));
+    assert_eq!(app.content_scroll, max_scroll.min(8));
+
+    app.handle_key(key(KeyCode::PageUp));
+    assert_eq!(app.content_scroll, 0);
+}
+
+#[test]
+fn wrapped_height_helper_matches_word_wrapping() {
+    assert_eq!(wrapped_height("one two three", 20), 1);
+    assert_eq!(wrapped_height("one two three four", 10), 2);
+}
