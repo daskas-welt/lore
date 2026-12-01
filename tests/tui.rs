@@ -314,6 +314,39 @@ fn warnings_are_surfaced_in_help_and_footer() {
 }
 
 #[test]
+fn long_read_aloud_and_dm_sections_are_reachable_by_scrolling() {
+    let read_aloud = format!(
+        "**Read-Aloud**: {} READALOUD-END",
+        "The corridor stretches onward into the dark. ".repeat(80)
+    );
+    let atmosphere = format!(
+        "**Atmosphere**: {} ATMOSPHERE-END",
+        "Cold air moves through the stone. ".repeat(60)
+    );
+    let body = format!("{read_aloud}\n\n{atmosphere}\n");
+    let mut app = App::with_entries(vec![entry("Long Callout", EntryType::Area, &[], &body)]);
+
+    let initial = render_sized(&mut app, 80, 24);
+    assert!(!initial.contains("READALOUD-END"));
+    assert!(!initial.contains("ATMOSPHERE-END"));
+
+    let mut saw_read_aloud_end = false;
+    let mut saw_atmosphere_end = false;
+    for _ in 0..200 {
+        let screen = render_sized(&mut app, 80, 24);
+        saw_read_aloud_end |= screen.contains("READALOUD-END");
+        saw_atmosphere_end |= screen.contains("ATMOSPHERE-END");
+        if saw_read_aloud_end && saw_atmosphere_end {
+            break;
+        }
+        app.scroll_content(5);
+    }
+
+    assert!(saw_read_aloud_end, "read-aloud tail should be reachable");
+    assert!(saw_atmosphere_end, "atmosphere tail should be reachable");
+}
+
+#[test]
 fn content_scrolls_with_page_keys() {
     let long_body = (0..80)
         .map(|index| format!("Paragraph {index}: the corridor stretches onward."))

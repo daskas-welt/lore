@@ -134,3 +134,10 @@
 
 - [x] T033 Implement inline editing and saving for entry content in the TUI, replacing the view-only behavior and persisting changes to the entry's source file, per spec Clarifications 2026-08-27 (read-write) (missing)
 - [x] T034 Remove the `1`-`5`, `Tab`, and `Shift+Tab` type-filter shortcuts so type filters are clickable-only, and update the help overlay, footer, README, and tests, per spec Clarifications 2026-08-27 (clickable buttons only) (contradicts)
+
+---
+
+## Phase 8: Convergence
+
+- [x] T035 Make long Read-Aloud and DM-reference callouts fully readable by allowing them to scroll or expand instead of clipping at fixed height caps, per FR-004/SC-003 (partial)
+- [x] T036 Treat a present but non-string `type` value as invalid frontmatter, skip the file with a warning, and add a loader test, per FR-006 (partial)

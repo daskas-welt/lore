@@ -17,9 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native single-binary distribution for Windows and Linux via Cargo
 - Markdown rendering now uses `pulldown-cmark` with a dedicated Ratatui renderer (headings, emphasis, lists, code, quotes, rules, tables)
 - Search now always spans every entry type, matching the specification, and ranks exact/prefix name matches first
-- Read-Aloud and DM-reference sections are stripped from the body and rendered as dedicated callout panels
+- Read-Aloud and DM-reference sections are rendered as styled sections in the scrollable content pane
+- Long Read-Aloud and DM-reference sections are fully reachable by scrolling instead of being clipped by fixed-height callouts
 - Added a headless `TestBackend` integration suite for layout, search, mouse clicks, help, warnings, and theme persistence
 - Release workflow now builds with Cargo instead of PyInstaller
+
+### Fixed
+- A present but non-string `type` value is now treated as invalid frontmatter and skipped with a warning instead of silently defaulting to `area`
 
 ### Removed
 - Python runtime, Textual dependency, PyInstaller spec, and Python application tests

@@ -113,7 +113,7 @@ Cargo.toml
 |------|------|-------|
 | 2.1 | Markdown renderer with headings/emphasis/lists/code | `markdown.rs` unit tests |
 | 2.2 | Light/dark palette tokens | `theme.rs` unit tests |
-| 2.3 | Word-wrap height helpers for callout sizing | `ui.rs` unit tests |
+| 2.3 | Word-wrap height helpers for scroll sizing | `ui.rs` unit tests |
 
 **Exit criteria**: Styled lines render with correct text after stripping markup.
 
@@ -123,7 +123,7 @@ Cargo.toml
 |------|------|-------|
 | 3.1 | Header, clickable tabs, sidebar, content pane, footer | `tests/tui.rs` |
 | 3.2 | Entry list with icons and selection | `tests/tui.rs` |
-| 3.3 | Read-Aloud callout and DM-reference strip | `tests/tui.rs` |
+| 3.3 | Read-Aloud callout and DM-reference sections in the scrollable content pane | `tests/tui.rs` |
 | 3.4 | Variants section | `tests/tui.rs` |
 | 3.5 | Mouse click entry selection and tab filtering | `tests/tui.rs` |
 | 3.6 | Inline editor with save/cancel and source-file persistence | `editor.rs`, `tests/tui.rs` |

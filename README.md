@@ -7,7 +7,7 @@ A read-aloud companion for Dungeon Masters. Browse, search, and display ready-ma
 
 ![Lore TUI - NPC detail view with tags, description, and variants](docs/screenshot.png)
 
-> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, read-aloud callout, DM-reference strip, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the bottom bar shows `q Quit`, `/ Search`, `e Edit`, `h Help`, and `t Theme`.
+> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, scrollable read-aloud and DM-reference sections, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the bottom bar shows `q Quit`, `/ Search`, `e Edit`, `h Help`, and `t Theme`.
 
 ## About
 
@@ -16,7 +16,7 @@ Lore is a text-based tool for DMs who want instant access to read-aloud descript
 **What it does:**
 - Browse entries by type with clear markers (area, NPC, group, object)
 - Search across all entries by name or tag in real time
-- Styled read-aloud display: `Read-Aloud:` as a gold italic callout, `Atmosphere` / `Hazards` / `Hooks` / `Sounds` as a pinned DM-reference strip
+- Styled read-aloud display: `Read-Aloud:` as a gold italic section, `Atmosphere` / `Hazards` / `Hooks` / `Sounds` as DM-reference sections below the body; everything shares one scrollable pane
 - Full markdown rendering for the rest of the body
 - Filter by category with clickable tabs
 - Mouse and keyboard navigation
@@ -168,11 +168,13 @@ Inside the body, these keys become styled panels:
 
 | Key | Placement |
 |-----|-----------|
-| `Read-Aloud` | Gold italic callout above the body |
-| `Atmosphere` | DM-reference strip below the body |
-| `Hazards` | DM-reference strip below the body |
-| `Hooks` | DM-reference strip below the body |
-| `Sounds` | DM-reference strip below the body |
+| `Read-Aloud` | Gold italic section at the top of the content pane |
+| `Atmosphere` | DM-reference section below the body |
+| `Hazards` | DM-reference section below the body |
+| `Hooks` | DM-reference section below the body |
+| `Sounds` | DM-reference section below the body |
+
+The read-aloud, body, and DM-reference sections share one scrollable content pane, so long text is always reachable.
 
 Keys are case-insensitive and accept `Read Aloud` as well as `Read-Aloud`. A leading `# heading` that duplicates the entry name is hidden from the body.
 

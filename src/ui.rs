@@ -224,36 +224,38 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
         }
     }
 
-    let lines = render_markdown(&markdown, palette);
+    let mut content_lines: Vec<Line<'static>> = Vec::new();
 
-    let read_height = read_aloud
-        .map(|text| {
-            wrapped_height(text, area.width.saturating_sub(2).max(1))
-                .saturating_add(2)
-                .clamp(3, (area.height / 3).max(3))
-        })
-        .unwrap_or(0);
+    if let Some(text) = read_aloud {
+        content_lines.push(Line::from(Span::styled(
+            "📖 Read-Aloud",
+            Style::default()
+                .fg(palette.gold)
+                .add_modifier(Modifier::BOLD),
+        )));
+        content_lines.push(Line::default());
+        content_lines.extend(italicize(render_markdown(text, palette)));
+        content_lines.push(Line::default());
+    }
 
-    let dm_height = if dm_sections.is_empty() {
-        0
-    } else {
-        let column_width = area.width / dm_sections.len() as u16;
-        let inner_width = column_width.saturating_sub(2).max(1);
-        let max_lines = dm_sections
-            .iter()
-            .map(|(_, text)| wrapped_height(text, inner_width))
-            .max()
-            .unwrap_or(1);
-        max_lines.saturating_add(2).clamp(3, 7)
-    };
+    content_lines.extend(render_markdown(&markdown, palette));
 
-    let [title_area, read_area, body_area, dm_area] = Layout::vertical([
-        Constraint::Length(2),
-        Constraint::Length(read_height),
-        Constraint::Min(0),
-        Constraint::Length(dm_height),
-    ])
-    .areas(area);
+    if !dm_sections.is_empty() {
+        content_lines.push(Line::default());
+        for (key, text) in dm_sections {
+            content_lines.push(Line::from(Span::styled(
+                format!("▸ {key}"),
+                Style::default()
+                    .fg(palette.muted)
+                    .add_modifier(Modifier::BOLD),
+            )));
+            content_lines.extend(render_markdown(text, palette));
+            content_lines.push(Line::default());
+        }
+    }
+
+    let [title_area, body_area] =
+        Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
 
     let mut title_lines = vec![Line::from(vec![
         Span::styled(
@@ -281,30 +283,6 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
     }
     frame.render_widget(Paragraph::new(Text::from(title_lines)), title_area);
 
-    if let Some(text) = read_aloud {
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_style(Style::default().fg(palette.gold))
-            .title(Span::styled(
-                " 📖 Read-Aloud ",
-                Style::default()
-                    .fg(palette.gold)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        let read_lines = render_markdown(text, palette);
-        frame.render_widget(
-            Paragraph::new(read_lines)
-                .style(
-                    Style::default()
-                        .fg(palette.foreground)
-                        .add_modifier(Modifier::ITALIC),
-                )
-                .wrap(Wrap { trim: true })
-                .block(block),
-            read_area,
-        );
-    }
-
     if body_area.height > 0 && body_area.width > 2 {
         let body_inner = Rect {
             x: body_area.x + 1,
@@ -312,41 +290,35 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
             width: body_area.width - 2,
             height: body_area.height,
         };
-        let total_lines = wrapped_markdown_height(&lines, body_inner.width);
+        let total_lines = wrapped_markdown_height(&content_lines, body_inner.width);
         app.max_content_scroll = (total_lines.saturating_sub(body_inner.height as usize)) as u16;
         app.content_scroll = app.content_scroll.min(app.max_content_scroll);
 
         frame.render_widget(
-            Paragraph::new(lines)
+            Paragraph::new(content_lines)
                 .style(Style::default().fg(palette.foreground))
                 .wrap(Wrap { trim: false })
                 .scroll((app.content_scroll, 0)),
             body_inner,
         );
     }
+}
 
-    if !dm_sections.is_empty() {
-        let columns = Layout::horizontal(
-            std::iter::repeat_n(Constraint::Fill(1), dm_sections.len()).collect::<Vec<_>>(),
-        )
-        .split(dm_area);
-        for (index, (key, text)) in dm_sections.iter().enumerate() {
-            let block = Block::default()
-                .borders(Borders::ALL)
-                .border_style(Style::default().fg(palette.border))
-                .title(Span::styled(
-                    format!(" {key} "),
-                    Style::default().fg(palette.muted),
-                ));
-            frame.render_widget(
-                Paragraph::new(render_markdown(text, palette))
-                    .style(Style::default().fg(palette.foreground))
-                    .wrap(Wrap { trim: true })
-                    .block(block),
-                columns[index],
-            );
-        }
-    }
+fn italicize(lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    lines
+        .into_iter()
+        .map(|line| {
+            let spans = line
+                .spans
+                .into_iter()
+                .map(|mut span| {
+                    span.style = span.style.add_modifier(Modifier::ITALIC);
+                    span
+                })
+                .collect::<Vec<_>>();
+            Line::from(spans)
+        })
+        .collect()
 }
 
 fn draw_editor(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {

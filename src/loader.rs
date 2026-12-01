@@ -136,11 +136,19 @@ fn entry_from_value(
         })
         .unwrap_or_else(|| "Untitled".to_string());
 
-    let entry_type = match map.get("type").and_then(Value::as_str) {
-        Some(value) => EntryType::parse(value).map_err(|source| LoadError::Model {
-            path: path.to_path_buf(),
-            source,
-        })?,
+    let entry_type = match map.get("type") {
+        Some(Value::String(value)) => {
+            EntryType::parse(value).map_err(|source| LoadError::Model {
+                path: path.to_path_buf(),
+                source,
+            })?
+        }
+        Some(other) => {
+            return Err(LoadError::Frontmatter {
+                path: path.to_path_buf(),
+                message: format!("type must be a string, found {other}"),
+            });
+        }
         None => EntryType::Area,
     };
 
@@ -369,6 +377,23 @@ mod tests {
         let path = tmp.path().join("monster.md");
         fs::write(&path, "---\nname: Beast\ntype: monster\n---\nBody").unwrap();
         assert!(matches!(parse_file(&path), Err(LoadError::Model { .. })));
+    }
+
+    #[test]
+    fn non_string_type_is_invalid_frontmatter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("numeric-type.md");
+        fs::write(&path, "---\nname: Beast\ntype: 123\n---\nBody").unwrap();
+
+        assert!(matches!(
+            parse_file(&path),
+            Err(LoadError::Frontmatter { .. })
+        ));
+
+        let result = load_entries_from_dir(tmp.path());
+        assert!(result.entries.is_empty());
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("type must be a string"));
     }
 
     #[test]
