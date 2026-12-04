@@ -1,0 +1,55 @@
+kind: screen
+id: lore-editor
+title: "Lore \u2014 Edit"
+purpose: Inline markdown body editing with unsaved-state visibility
+regions:
+- id: region_a
+  type: region_a
+  role: entry-list
+- id: region_b
+  type: region_b
+  role: editor
+- id: footer
+  type: footer
+  role: commands
+components:
+- id: entry-list
+  type: list
+  region: region_a
+  purpose: context entries
+- id: editor
+  type: text
+  region: region_b
+  purpose: body buffer with dirty marker
+actions:
+- id: save
+  label: Save
+  target: editor
+  kind: global
+- id: cancel
+  label: Cancel
+  target: editor
+  kind: global
+focus:
+  default_target: editor
+  focus_order:
+  - editor
+footer_keys:
+- key: Ctrl+S
+  label: Save
+  scope: editor
+- key: Esc
+  label: Cancel
+  scope: editor
+- key: Ctrl+Z
+  label: Undo
+  scope: editor
+- key: Ctrl+Q
+  label: Quit
+  scope: screen
+source:
+  kind: manual
+  inputs: []
+status: draft
+version: 0.3.0
+archetype: hybrid

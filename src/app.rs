@@ -1,5 +1,10 @@
 //! Application state: filtering, search, selection, and input handling.
 
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Duration;
+
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -8,9 +13,9 @@ use ratatui::widgets::ListState;
 
 use crate::config::Config;
 use crate::editor::Editor;
-use crate::loader::{LoadResult, load_all_entries};
+use crate::loader::{LoadResult, load_all_entries, load_all_entries_with_progress};
 use crate::model::{EntryType, LoreEntry};
-use crate::theme::ThemeMode;
+use crate::theme::{self, PaletteName, ThemeMode};
 
 /// Screen regions recorded during the last draw, used for mouse hit-testing.
 #[derive(Debug, Clone, Default)]
@@ -20,6 +25,61 @@ pub struct UiLayout {
     pub list: Rect,
     pub content: Rect,
     pub help: Option<Rect>,
+}
+
+/// A background operation shown in the status strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusyState {
+    Loading,
+    Saving,
+}
+
+enum AppEvent {
+    Progress {
+        generation: u64,
+        done: usize,
+        total: usize,
+    },
+    Loaded {
+        generation: u64,
+        entries: Vec<LoreEntry>,
+        warnings: Vec<String>,
+        selected_path: Option<PathBuf>,
+        status: Option<String>,
+    },
+    Saved {
+        generation: u64,
+        path: PathBuf,
+        name: String,
+        error: Option<String>,
+    },
+}
+
+/// The single surface that owns keyboard input in the browse screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Focus {
+    Tabs,
+    #[default]
+    List,
+    Detail,
+}
+
+impl Focus {
+    fn next(self) -> Self {
+        match self {
+            Focus::List => Focus::Detail,
+            Focus::Detail => Focus::Tabs,
+            Focus::Tabs => Focus::List,
+        }
+    }
+
+    fn previous(self) -> Self {
+        match self {
+            Focus::List => Focus::Tabs,
+            Focus::Tabs => Focus::Detail,
+            Focus::Detail => Focus::List,
+        }
+    }
 }
 
 pub struct App {
@@ -34,11 +94,27 @@ pub struct App {
     pub content_scroll: u16,
     pub max_content_scroll: u16,
     pub theme: ThemeMode,
+    pub palette: PaletteName,
+    pub monochrome: bool,
+    pub transparent: bool,
     pub should_quit: bool,
     pub show_help: bool,
     pub editor: Option<Editor>,
     pub status: Option<String>,
+    pub clipboard: String,
+    pub focus: Focus,
+    pub pending_g: bool,
+    pub compact: bool,
+    pub compact_detail: bool,
+    pub busy: Option<BusyState>,
+    pub progress: Option<(usize, usize)>,
+    pub tick: u64,
+    pub motion: bool,
     pub layout: UiLayout,
+    load_generation: u64,
+    save_generation: u64,
+    tx: Sender<AppEvent>,
+    rx: Receiver<AppEvent>,
 }
 
 impl App {
@@ -46,6 +122,14 @@ impl App {
         let theme = config.theme();
         let LoadResult { entries, warnings } = load_all_entries(&config.content_dir());
         Self::with_config(entries, warnings, config, theme)
+    }
+
+    /// Start the TUI immediately and load content on a worker thread.
+    pub fn new_loading(config: Config) -> Self {
+        let theme = config.theme();
+        let mut app = Self::with_config(Vec::new(), Vec::new(), config, theme);
+        app.reload_async();
+        app
     }
 
     pub fn with_entries(entries: Vec<LoreEntry>) -> Self {
@@ -59,6 +143,9 @@ impl App {
         config: Config,
         theme: ThemeMode,
     ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let palette = config.palette();
+        let transparent = config.transparent();
         let mut app = Self {
             entries,
             warnings,
@@ -71,11 +158,27 @@ impl App {
             content_scroll: 0,
             max_content_scroll: 0,
             theme,
+            palette,
+            monochrome: palette == PaletteName::Monochrome || !theme::color_enabled(),
+            transparent,
             should_quit: false,
             show_help: false,
             editor: None,
             status: None,
+            clipboard: String::new(),
+            focus: Focus::default(),
+            pending_g: false,
+            compact: false,
+            compact_detail: false,
+            busy: None,
+            progress: None,
+            tick: 0,
+            motion: theme::motion_enabled(),
             layout: UiLayout::default(),
+            load_generation: 0,
+            save_generation: 0,
+            tx,
+            rx,
         };
         app.refresh();
         app
@@ -145,7 +248,25 @@ impl App {
         self.filter = filter;
         self.query.clear();
         self.search_mode = false;
+        self.compact_detail = false;
         self.refresh();
+    }
+
+    /// Move to the previous/next type tab, wrapping at both ends.
+    pub fn cycle_filter(&mut self, delta: i32) {
+        const FILTERS: [Option<EntryType>; 5] = [
+            None,
+            Some(EntryType::Area),
+            Some(EntryType::Npc),
+            Some(EntryType::Group),
+            Some(EntryType::Object),
+        ];
+        let current = FILTERS
+            .iter()
+            .position(|filter| *filter == self.filter)
+            .unwrap_or(0);
+        let next = (current as i32 + delta).rem_euclid(FILTERS.len() as i32) as usize;
+        self.set_filter(FILTERS[next]);
     }
 
     pub fn set_query(&mut self, query: impl Into<String>) {
@@ -219,12 +340,53 @@ impl App {
         }
     }
 
+    pub fn cycle_palette(&mut self) {
+        self.palette = self.palette.next();
+        self.monochrome = self.palette == PaletteName::Monochrome || !theme::color_enabled();
+        if let Err(error) = self.config.set_palette(self.palette) {
+            self.warnings
+                .push(format!("could not save palette preference: {error}"));
+        }
+        self.status = Some(format!("Palette: {}", self.palette.label()));
+    }
+
     pub fn reload(&mut self) {
         self.reload_selecting(None);
         self.status = None;
     }
 
-    fn reload_selecting(&mut self, select_path: Option<std::path::PathBuf>) {
+    /// Reload on a worker thread so the event loop stays responsive.
+    pub fn reload_async(&mut self) {
+        self.reload_async_selecting(None, Some("Reloaded".to_string()));
+    }
+
+    fn reload_async_selecting(&mut self, select_path: Option<PathBuf>, status: Option<String>) {
+        self.load_generation = self.load_generation.wrapping_add(1);
+        let generation = self.load_generation;
+        self.busy = Some(BusyState::Loading);
+        let directory = self.config.content_dir();
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            let progress_tx = tx.clone();
+            let LoadResult { entries, warnings } =
+                load_all_entries_with_progress(&directory, |done, total| {
+                    let _ = progress_tx.send(AppEvent::Progress {
+                        generation,
+                        done,
+                        total,
+                    });
+                });
+            let _ = tx.send(AppEvent::Loaded {
+                generation,
+                entries,
+                warnings,
+                selected_path: select_path,
+                status,
+            });
+        });
+    }
+
+    fn reload_selecting(&mut self, select_path: Option<PathBuf>) {
         let LoadResult { entries, warnings } = load_all_entries(&self.config.content_dir());
         self.entries = entries;
         self.warnings = warnings;
@@ -242,6 +404,128 @@ impl App {
         self.refresh();
     }
 
+    pub fn is_busy(&self) -> bool {
+        self.busy.is_some()
+    }
+
+    pub fn busy_label(&self) -> Option<&'static str> {
+        match self.busy {
+            Some(BusyState::Loading) => Some("Loading…"),
+            Some(BusyState::Saving) => Some("Saving…"),
+            None => None,
+        }
+    }
+
+    pub fn busy_text(&self) -> Option<String> {
+        match self.busy {
+            Some(BusyState::Loading) => Some(match self.progress {
+                Some((done, total)) => format!("Loading {done}/{total}…"),
+                None => "Loading…".to_string(),
+            }),
+            Some(BusyState::Saving) => Some("Saving…".to_string()),
+            None => None,
+        }
+    }
+
+    pub fn spinner(&self) -> &'static str {
+        if !self.motion {
+            return "…";
+        }
+        const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        FRAMES[(self.tick as usize) % FRAMES.len()]
+    }
+
+    pub fn advance_tick(&mut self) {
+        if self.motion {
+            self.tick = self.tick.wrapping_add(1);
+        }
+    }
+
+    /// Drain completed background work. Call once per event-loop iteration.
+    pub fn poll_background(&mut self) {
+        while let Ok(event) = self.rx.try_recv() {
+            self.handle_event(event);
+        }
+    }
+
+    /// Block until the current background job finishes. Used by tests.
+    pub fn wait_for_background(&mut self) {
+        while self.busy.is_some() {
+            match self.rx.recv_timeout(Duration::from_secs(5)) {
+                Ok(event) => self.handle_event(event),
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn handle_event(&mut self, event: AppEvent) {
+        match event {
+            AppEvent::Progress {
+                generation,
+                done,
+                total,
+            } => {
+                if generation == self.load_generation {
+                    self.progress = Some((done, total));
+                }
+            }
+            AppEvent::Loaded {
+                generation,
+                entries,
+                warnings,
+                selected_path,
+                status,
+            } => {
+                if generation != self.load_generation {
+                    return;
+                }
+                self.entries = entries;
+                self.warnings = warnings;
+                self.selected = 0;
+                if let Some(path) = selected_path
+                    && let Some(position) = self
+                        .filtered_indices()
+                        .iter()
+                        .position(|&index| self.entries[index].path == path)
+                {
+                    self.selected = position;
+                }
+                self.refresh();
+                self.busy = None;
+                self.progress = None;
+                if status.is_some() {
+                    self.status = status;
+                }
+            }
+            AppEvent::Saved {
+                generation,
+                path,
+                name,
+                error,
+            } => {
+                if generation != self.save_generation {
+                    return;
+                }
+                self.busy = None;
+                self.progress = None;
+                match error {
+                    None => {
+                        self.editor = None;
+                        self.focus = Focus::List;
+                        self.status = Some(format!("Saved {name}"));
+                        self.reload_async_selecting(Some(path), None);
+                    }
+                    Some(error) => {
+                        if let Some(editor) = self.editor.as_mut() {
+                            editor.error = Some(error);
+                        }
+                        self.status = Some("Save failed".to_string());
+                    }
+                }
+            }
+        }
+    }
+
     pub fn begin_edit(&mut self) {
         let Some(entry) = self.selected_entry().cloned() else {
             return;
@@ -253,11 +537,36 @@ impl App {
                 self.search_mode = false;
                 self.show_help = false;
                 self.status = None;
+                self.focus = Focus::Detail;
             }
             Err(error) => self
                 .warnings
                 .push(format!("could not edit {}: {error}", entry.path.display())),
         }
+    }
+
+    /// Save on a worker thread; the editor stays visible with a busy label.
+    pub fn save_editor_async(&mut self) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        self.save_generation = self.save_generation.wrapping_add(1);
+        let generation = self.save_generation;
+        self.busy = Some(BusyState::Saving);
+        self.status = None;
+        let tx = self.tx.clone();
+        let path = editor.path.clone();
+        let name = editor.name.clone();
+        thread::spawn(move || {
+            let mut editor = editor;
+            let error = editor.save().err().map(|error| error.to_string());
+            let _ = tx.send(AppEvent::Saved {
+                generation,
+                path,
+                name,
+                error,
+            });
+        });
     }
 
     pub fn save_editor(&mut self) {
@@ -276,13 +585,15 @@ impl App {
 
         if let Ok((path, name)) = result {
             self.editor = None;
+            self.focus = Focus::List;
             self.reload_selecting(Some(path));
             self.status = Some(format!("Saved {name}"));
         }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+        // Ctrl+Q is the escape hatch from every layer, including text input.
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
             self.should_quit = true;
             return;
         }
@@ -298,7 +609,7 @@ impl App {
             match key.code {
                 KeyCode::Esc
                 | KeyCode::Char('q')
-                | KeyCode::Char('h')
+                | KeyCode::Char('Q')
                 | KeyCode::Char('?')
                 | KeyCode::F(1) => self.show_help = false,
                 _ => {}
@@ -311,21 +622,68 @@ impl App {
             return;
         }
 
+        if command_char(key.code) != Some('g') {
+            self.pending_g = false;
+        }
+
         match key.code {
-            KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('q') | KeyCode::Char('Q') => self.should_quit = true,
             KeyCode::Char('/') => self.search_mode = true,
-            KeyCode::Char('t') => self.toggle_theme(),
-            KeyCode::Char('h') | KeyCode::Char('?') | KeyCode::F(1) => self.show_help = true,
-            KeyCode::Char('r') => self.reload(),
-            KeyCode::Char('e') => self.begin_edit(),
-            KeyCode::Up | KeyCode::Char('k') => self.select_previous(),
-            KeyCode::Down | KeyCode::Char('j') => self.select_next(),
+            KeyCode::Char('t') | KeyCode::Char('T') => self.toggle_theme(),
+            KeyCode::Char('p') | KeyCode::Char('P') => self.cycle_palette(),
+            KeyCode::Char('?') | KeyCode::F(1) => self.show_help = true,
+            KeyCode::Char('r') | KeyCode::Char('R') | KeyCode::F(5) => self.reload_async(),
+            KeyCode::Char('e') | KeyCode::Char('E') => self.begin_edit(),
+            KeyCode::Up => match self.focus {
+                Focus::Detail => self.scroll_content(-1),
+                _ => self.select_previous(),
+            },
+            KeyCode::Down => match self.focus {
+                Focus::Detail => self.scroll_content(1),
+                _ => self.select_next(),
+            },
+            KeyCode::Left if self.focus == Focus::Tabs => self.cycle_filter(-1),
+            KeyCode::Right if self.focus == Focus::Tabs => self.cycle_filter(1),
+            KeyCode::Char('k') | KeyCode::Char('K') => self.select_previous(),
+            KeyCode::Char('j') | KeyCode::Char('J') => self.select_next(),
             KeyCode::Home => self.select_first(),
             KeyCode::End => self.select_last(),
-            KeyCode::PageUp => self.scroll_content(-8),
-            KeyCode::PageDown => self.scroll_content(8),
-            KeyCode::Esc => {
-                if !self.query.is_empty() {
+            KeyCode::Char('G') => self.select_last(),
+            KeyCode::Char('g') => {
+                if self.pending_g {
+                    self.select_first();
+                    self.pending_g = false;
+                } else {
+                    self.pending_g = true;
+                }
+            }
+            KeyCode::PageUp | KeyCode::F(7) => self.scroll_content(-8),
+            KeyCode::PageDown | KeyCode::F(8) => self.scroll_content(8),
+            KeyCode::Char('u') | KeyCode::Char('U')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                self.scroll_content(-10);
+            }
+            KeyCode::Char('d') | KeyCode::Char('D')
+                if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                self.scroll_content(10);
+            }
+            KeyCode::Char('h') | KeyCode::Char('H') | KeyCode::Char('[') => self.cycle_filter(-1),
+            KeyCode::Char('l') | KeyCode::Char('L') | KeyCode::Char(']') => self.cycle_filter(1),
+            KeyCode::Tab => self.focus = self.focus.next(),
+            KeyCode::BackTab => self.focus = self.focus.previous(),
+            KeyCode::Enter => {
+                if self.compact && !self.compact_detail {
+                    self.compact_detail = true;
+                    self.focus = Focus::Detail;
+                }
+            }
+            KeyCode::Esc | KeyCode::F(3) => {
+                if self.compact_detail {
+                    self.compact_detail = false;
+                    self.focus = Focus::List;
+                } else if !self.query.is_empty() {
                     self.query.clear();
                     self.refresh();
                 } else {
@@ -338,8 +696,43 @@ impl App {
 
     fn handle_editor_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
-            if key.code == KeyCode::Char('s') {
-                self.save_editor();
+            match key.code {
+                KeyCode::Char('s') if self.busy != Some(BusyState::Saving) => {
+                    self.save_editor_async();
+                }
+                KeyCode::Char('z') => {
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.undo();
+                    }
+                }
+                KeyCode::Char('c') | KeyCode::Insert => {
+                    if let Some(editor) = self.editor.as_ref() {
+                        let text = editor.current_line();
+                        if !text.is_empty() {
+                            self.clipboard = text.clone();
+                            write_osc52(&text);
+                            self.status = Some("Copied line".to_string());
+                        }
+                    }
+                }
+                KeyCode::Char('x') => {
+                    if let Some(editor) = self.editor.as_mut() {
+                        let text = editor.cut_current_line();
+                        if !text.is_empty() {
+                            self.clipboard = text.clone();
+                            write_osc52(&text);
+                            self.status = Some("Cut line".to_string());
+                        }
+                    }
+                }
+                KeyCode::Char('v') if !self.clipboard.is_empty() => {
+                    let text = self.clipboard.clone();
+                    if let Some(editor) = self.editor.as_mut() {
+                        editor.paste(&text);
+                    }
+                    self.status = Some("Pasted".to_string());
+                }
+                _ => {}
             }
             return;
         }
@@ -384,6 +777,37 @@ impl App {
     }
 
     fn handle_search_key(&mut self, key: KeyEvent) {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            match key.code {
+                KeyCode::Char('c') | KeyCode::Insert => {
+                    if !self.query.is_empty() {
+                        self.clipboard = self.query.clone();
+                        write_osc52(&self.query);
+                        self.status = Some("Copied search".to_string());
+                    }
+                }
+                KeyCode::Char('x') => {
+                    if !self.query.is_empty() {
+                        self.clipboard = self.query.clone();
+                        write_osc52(&self.query);
+                        self.query.clear();
+                        self.selected = 0;
+                        self.refresh();
+                        self.status = Some("Cut search".to_string());
+                    }
+                }
+                KeyCode::Char('v') if !self.clipboard.is_empty() => {
+                    let text = self.clipboard.clone();
+                    for character in text.chars().filter(|character| *character != '\n') {
+                        self.push_query_char(character);
+                    }
+                    self.status = Some("Pasted".to_string());
+                }
+                _ => {}
+            }
+            return;
+        }
+
         match key.code {
             KeyCode::Esc => {
                 if self.query.is_empty() {
@@ -394,7 +818,18 @@ impl App {
                     self.refresh();
                 }
             }
-            KeyCode::Enter => self.search_mode = false,
+            KeyCode::Enter => {
+                self.search_mode = false;
+                self.focus = Focus::List;
+            }
+            KeyCode::Tab => {
+                self.search_mode = false;
+                self.focus = Focus::List;
+            }
+            KeyCode::BackTab => {
+                self.search_mode = false;
+                self.focus = Focus::Tabs;
+            }
             KeyCode::Backspace => self.backspace_query(),
             KeyCode::Delete => self.clear_query(),
             KeyCode::Up => self.select_previous(),
@@ -436,6 +871,7 @@ impl App {
                     return;
                 }
                 if contains(self.layout.search, mouse.column, mouse.row) {
+                    self.focus = Focus::List;
                     self.search_mode = true;
                     return;
                 }
@@ -445,6 +881,11 @@ impl App {
                     .iter()
                     .position(|tab| contains(*tab, mouse.column, mouse.row))
                 {
+                    self.focus = Focus::Tabs;
+                    if self.compact {
+                        self.cycle_filter(1);
+                        return;
+                    }
                     self.set_filter(match index {
                         1 => Some(EntryType::Area),
                         2 => Some(EntryType::Npc),
@@ -455,13 +896,61 @@ impl App {
                     return;
                 }
                 if contains(self.layout.list, mouse.column, mouse.row) {
+                    self.focus = Focus::List;
                     let offset = self.list_state.offset();
                     let row = mouse.row.saturating_sub(self.layout.list.y) as usize + offset;
                     self.select(row);
+                } else if contains(self.layout.content, mouse.column, mouse.row) {
+                    self.focus = Focus::Detail;
                 }
             }
             _ => {}
         }
+    }
+}
+
+fn write_osc52(text: &str) {
+    use std::io::{IsTerminal, Write};
+
+    if !std::io::stdout().is_terminal() {
+        return;
+    }
+    let encoded = base64_encode(text.as_bytes());
+    let mut stdout = std::io::stdout();
+    let _ = write!(stdout, "\x1b]52;c;{encoded}\x07");
+    let _ = stdout.flush();
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut output = String::new();
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        output.push(TABLE[(first >> 2) as usize] as char);
+        if chunk.len() > 1 {
+            let second = chunk[1];
+            output.push(TABLE[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
+            if chunk.len() > 2 {
+                let third = chunk[2];
+                output.push(TABLE[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
+                output.push(TABLE[(third & 0x3f) as usize] as char);
+            } else {
+                output.push(TABLE[((second & 0x0f) << 2) as usize] as char);
+                output.push('=');
+            }
+        } else {
+            output.push(TABLE[((first & 0x03) << 4) as usize] as char);
+            output.push('=');
+            output.push('=');
+        }
+    }
+    output
+}
+
+fn command_char(code: KeyCode) -> Option<char> {
+    match code {
+        KeyCode::Char(character) => Some(character.to_ascii_lowercase()),
+        _ => None,
     }
 }
 
@@ -686,6 +1175,7 @@ mod tests {
         assert!(app.editor.as_ref().unwrap().dirty);
 
         app.handle_key(ctrl(KeyCode::Char('s')));
+        app.wait_for_background();
         assert!(app.editor.is_none());
 
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -714,7 +1204,7 @@ mod tests {
     #[test]
     fn help_opens_and_closes() {
         let mut app = app();
-        app.handle_key(key(KeyCode::Char('h')));
+        app.handle_key(key(KeyCode::Char('?')));
         assert!(app.show_help);
         app.handle_key(key(KeyCode::Esc));
         assert!(!app.show_help);
@@ -725,6 +1215,154 @@ mod tests {
         let mut app = app();
         app.handle_key(key(KeyCode::Char('q')));
         assert!(app.should_quit);
+    }
+
+    #[test]
+    fn h_and_l_cycle_type_tabs() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('l')));
+        assert_eq!(app.filter, Some(EntryType::Area));
+        app.handle_key(key(KeyCode::Char('h')));
+        assert_eq!(app.filter, None);
+        app.handle_key(key(KeyCode::Char('h')));
+        assert_eq!(app.filter, Some(EntryType::Object));
+    }
+
+    #[test]
+    fn uppercase_commands_are_case_insensitive() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('T')));
+        assert_eq!(app.theme, ThemeMode::Dark);
+    }
+
+    #[test]
+    fn p_cycles_and_persists_palette() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config::at(tmp.path());
+        let mut app = App::with_config(Vec::new(), Vec::new(), config.clone(), ThemeMode::Dark);
+        assert_eq!(app.palette, PaletteName::Default);
+
+        app.handle_key(key(KeyCode::Char('p')));
+        assert_eq!(app.palette, PaletteName::Monochrome);
+        assert!(app.monochrome);
+        assert_eq!(config.palette(), PaletteName::Monochrome);
+
+        app.handle_key(key(KeyCode::Char('p')));
+        assert_eq!(app.palette, PaletteName::Os2);
+        assert!(!app.monochrome);
+    }
+
+    #[test]
+    fn ctrl_c_does_not_quit_browse_or_search() {
+        let mut app = app();
+        app.handle_key(ctrl(KeyCode::Char('c')));
+        assert!(!app.should_quit);
+
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(ctrl(KeyCode::Char('c')));
+        assert!(!app.should_quit);
+        assert!(app.search_mode);
+    }
+
+    #[test]
+    fn ctrl_q_quits_from_search() {
+        let mut app = app();
+        app.handle_key(key(KeyCode::Char('/')));
+        app.handle_key(ctrl(KeyCode::Char('q')));
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn tab_cycles_focus() {
+        let mut app = app();
+        assert_eq!(app.focus, Focus::List);
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.focus, Focus::Detail);
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.focus, Focus::Tabs);
+        app.handle_key(key(KeyCode::BackTab));
+        assert_eq!(app.focus, Focus::Detail);
+    }
+
+    #[test]
+    fn gg_and_shift_g_jump_to_list_ends() {
+        let mut app = app();
+        app.select(2);
+        app.handle_key(key(KeyCode::Char('g')));
+        app.handle_key(key(KeyCode::Char('g')));
+        assert_eq!(app.selected, 0);
+        app.handle_key(key(KeyCode::Char('G')));
+        assert_eq!(app.selected, app.result_count() - 1);
+    }
+
+    #[test]
+    fn ctrl_d_and_ctrl_u_scroll_by_half_pages() {
+        let mut app = app();
+        app.max_content_scroll = 30;
+        app.handle_key(ctrl(KeyCode::Char('d')));
+        assert_eq!(app.content_scroll, 10);
+        app.handle_key(ctrl(KeyCode::Char('u')));
+        assert_eq!(app.content_scroll, 0);
+    }
+
+    #[test]
+    fn async_reload_reports_busy_and_updates() {
+        let mut app = app();
+        app.reload_async();
+        assert!(app.is_busy());
+        app.wait_for_background();
+        assert!(!app.is_busy());
+        assert_eq!(app.status.as_deref(), Some("Reloaded"));
+    }
+
+    #[test]
+    fn spinner_freezes_when_motion_is_disabled() {
+        let mut app = app();
+        app.motion = false;
+        app.busy = Some(BusyState::Loading);
+        assert_eq!(app.spinner(), "…");
+        assert_eq!(app.busy_label(), Some("Loading…"));
+    }
+
+    #[test]
+    fn busy_text_includes_load_progress() {
+        let mut app = app();
+        app.busy = Some(BusyState::Loading);
+        app.progress = Some((3, 10));
+        assert_eq!(app.busy_text().as_deref(), Some("Loading 3/10…"));
+    }
+
+    #[test]
+    fn new_loading_starts_busy_and_then_loads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = App::new_loading(Config::at(tmp.path()));
+        assert!(app.is_busy());
+        app.wait_for_background();
+        assert!(!app.is_busy());
+        assert_eq!(app.status.as_deref(), Some("Reloaded"));
+    }
+
+    #[test]
+    fn base64_encodes_clipboard_text() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+    }
+
+    #[test]
+    fn editor_clipboard_cut_and_paste_round_trip() {
+        let (mut app, _tmp, _path) =
+            app_with_file("---\nname: Entry\ntype: area\n---\nFirst\nSecond\n");
+        app.handle_key(key(KeyCode::Char('e')));
+
+        app.handle_key(ctrl(KeyCode::Char('x')));
+        assert_eq!(app.clipboard, "First");
+        assert!(!app.should_quit);
+
+        app.handle_key(ctrl(KeyCode::Char('v')));
+        assert_eq!(app.editor.as_ref().unwrap().lines[0], "FirstSecond");
     }
 
     #[test]

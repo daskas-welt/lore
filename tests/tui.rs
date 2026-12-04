@@ -13,6 +13,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
+use ratatui::style::Color;
 
 fn entry(name: &str, entry_type: EntryType, tags: &[&str], content: &str) -> LoreEntry {
     LoreEntry::new(name, entry_type)
@@ -221,11 +222,11 @@ fn mouse_click_on_a_tab_changes_the_filter() {
 #[test]
 fn help_overlay_is_rendered_and_closes_with_escape() {
     let mut app = app();
-    app.handle_key(key(KeyCode::Char('h')));
+    app.handle_key(key(KeyCode::Char('?')));
     let screen = render(&mut app);
     assert!(screen.contains("Lore — Help"));
     assert!(screen.contains("Navigation"));
-    assert!(screen.contains("click tabs"));
+    assert!(screen.contains("Tab / Shift+Tab"));
     assert!(screen.contains("edit the selected entry"));
     assert!(screen.contains("toggle light/dark theme"));
     assert!(!screen.contains("1-5 or click"));
@@ -252,6 +253,7 @@ fn inline_editing_saves_to_the_source_file() {
         app.handle_key(key(KeyCode::Char(character)));
     }
     app.handle_key(ctrl(KeyCode::Char('s')));
+    app.wait_for_background();
     assert!(app.editor.is_none());
 
     let raw = fs::read_to_string(&path).unwrap();
@@ -307,7 +309,7 @@ fn warnings_are_surfaced_in_help_and_footer() {
     let screen = render(&mut app);
     assert!(screen.contains("1 warning(s)"));
 
-    app.handle_key(key(KeyCode::Char('h')));
+    app.handle_key(key(KeyCode::Char('?')));
     let screen = render(&mut app);
     assert!(screen.contains("Skipped files"));
     assert!(screen.contains("bad.md: invalid frontmatter"));
@@ -369,4 +371,98 @@ fn content_scrolls_with_page_keys() {
 fn wrapped_height_helper_matches_word_wrapping() {
     assert_eq!(wrapped_height("one two three", 20), 1);
     assert_eq!(wrapped_height("one two three four", 10), 2);
+}
+
+#[test]
+fn compact_layout_opens_detail_on_enter_and_closes_on_escape() {
+    let mut app = app();
+    let list = render_sized(&mut app, 40, 24);
+    assert!(list.contains("‹ All ›"));
+    assert!(!list.contains("Read-Aloud"));
+    assert!(list.contains("Enter Open"));
+
+    app.handle_key(key(KeyCode::Enter));
+    let detail = render_sized(&mut app, 40, 24);
+    assert!(detail.contains("Read-Aloud"));
+    assert!(detail.contains("Esc Back"));
+
+    app.handle_key(key(KeyCode::Esc));
+    let back = render_sized(&mut app, 40, 24);
+    assert!(!back.contains("Read-Aloud"));
+}
+
+#[test]
+fn wide_layout_has_a_two_row_footer() {
+    let mut app = app();
+    let screen = render_sized(&mut app, 120, 40);
+    assert!(screen.contains("? Help"));
+    assert!(screen.contains("Tab Pane"));
+    assert!(screen.contains("Top/Bottom"));
+    assert!(screen.contains("List focused"));
+}
+
+#[test]
+fn layout_renders_across_sizes_without_overflow() {
+    for (width, height) in [(40, 24), (60, 20), (80, 24), (120, 40), (200, 60)] {
+        let mut app = app();
+        let screen = render_sized(&mut app, width, height);
+        let lines: Vec<&str> = screen.lines().collect();
+        assert_eq!(
+            lines.len(),
+            height as usize,
+            "row count at {width}x{height}"
+        );
+        for line in lines {
+            // `buffer_text` emits one symbol per cell; wide glyphs occupy one
+            // symbol plus a trailing cell, so count symbols rather than display
+            // width here.
+            assert!(
+                line.chars().count() <= width as usize,
+                "line overflow at {width}x{height}: {line:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pane_rects_stay_fixed_across_interactions() {
+    let mut app = app();
+    render_sized(&mut app, 120, 40);
+    let list = app.layout.list;
+    let content = app.layout.content;
+
+    app.handle_key(key(KeyCode::Char('t')));
+    render_sized(&mut app, 120, 40);
+    assert_eq!(app.layout.list, list);
+    assert_eq!(app.layout.content, content);
+
+    app.handle_key(key(KeyCode::Char('/')));
+    render_sized(&mut app, 120, 40);
+    assert_eq!(app.layout.list, list);
+    assert_eq!(app.layout.content, content);
+
+    app.handle_key(key(KeyCode::Esc));
+    app.handle_key(key(KeyCode::Char('?')));
+    render_sized(&mut app, 120, 40);
+    assert_eq!(app.layout.list, list);
+    assert_eq!(app.layout.content, content);
+}
+
+#[test]
+fn monochrome_mode_uses_no_indexed_colors() {
+    let mut app = app();
+    app.monochrome = true;
+
+    let backend = TestBackend::new(120, 40);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| ui::draw(frame, &mut app)).unwrap();
+    let buffer = terminal.backend().buffer();
+
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            let cell = &buffer[(x, y)];
+            assert!(!matches!(cell.fg, Color::Indexed(_)));
+            assert!(!matches!(cell.bg, Color::Indexed(_)));
+        }
+    }
 }

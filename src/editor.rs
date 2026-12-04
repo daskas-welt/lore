@@ -41,6 +41,7 @@ pub enum EditorError {
     Invalid { path: PathBuf, message: String },
 }
 
+#[derive(Clone)]
 pub struct Editor {
     pub path: PathBuf,
     pub name: String,
@@ -55,6 +56,7 @@ pub struct Editor {
     pub dirty: bool,
     pub confirm_discard: bool,
     pub error: Option<String>,
+    undo_stack: Vec<(Vec<String>, usize, usize)>,
 }
 
 impl Editor {
@@ -145,6 +147,69 @@ impl Editor {
             dirty: false,
             confirm_discard: false,
             error: None,
+            undo_stack: Vec::new(),
+        }
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= 100 {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack
+            .push((self.lines.clone(), self.row, self.col));
+    }
+
+    /// The current line, used as the copy/cut unit.
+    pub fn current_line(&self) -> String {
+        self.lines.get(self.row).cloned().unwrap_or_default()
+    }
+
+    /// Remove and return the current line.
+    pub fn cut_current_line(&mut self) -> String {
+        self.push_undo();
+        if self.lines.len() <= 1 {
+            let line = self.lines[0].clone();
+            self.lines[0].clear();
+            self.row = 0;
+            self.col = 0;
+            self.mark_dirty();
+            return line;
+        }
+
+        let line = self.lines.remove(self.row);
+        if self.row >= self.lines.len() {
+            self.row = self.lines.len().saturating_sub(1);
+        }
+        self.col = self.col.min(self.line_char_count());
+        self.mark_dirty();
+        line
+    }
+
+    /// Insert clipboard text at the cursor, honoring embedded newlines.
+    pub fn paste(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.push_undo();
+        let mut parts = text.split('\n');
+        if let Some(first) = parts.next() {
+            self.insert_str_inner(first);
+        }
+        for part in parts {
+            self.newline_inner();
+            self.insert_str_inner(part);
+        }
+    }
+
+    /// Restore the buffer to before the last edit.
+    pub fn undo(&mut self) {
+        if let Some((lines, row, col)) = self.undo_stack.pop() {
+            self.lines = lines;
+            self.row = row.min(self.lines.len().saturating_sub(1));
+            self.col = col.min(self.line_char_count());
+            self.dirty = true;
+            self.confirm_discard = false;
+            self.error = None;
         }
     }
 
@@ -214,6 +279,11 @@ impl Editor {
     }
 
     pub fn insert_char(&mut self, character: char) {
+        self.push_undo();
+        self.insert_char_inner(character);
+    }
+
+    fn insert_char_inner(&mut self, character: char) {
         let index = self.byte_index();
         self.lines[self.row].insert(index, character);
         self.col += 1;
@@ -221,12 +291,22 @@ impl Editor {
     }
 
     pub fn insert_str(&mut self, text: &str) {
+        self.push_undo();
+        self.insert_str_inner(text);
+    }
+
+    fn insert_str_inner(&mut self, text: &str) {
         for character in text.chars() {
-            self.insert_char(character);
+            self.insert_char_inner(character);
         }
     }
 
     pub fn newline(&mut self) {
+        self.push_undo();
+        self.newline_inner();
+    }
+
+    fn newline_inner(&mut self) {
         let index = self.byte_index();
         let rest = self.lines[self.row].split_off(index);
         self.lines.insert(self.row + 1, rest);
@@ -236,6 +316,10 @@ impl Editor {
     }
 
     pub fn backspace(&mut self) {
+        if self.col == 0 && self.row == 0 {
+            return;
+        }
+        self.push_undo();
         if self.col > 0 {
             let index = self.byte_index_at(self.col - 1);
             let length = self.lines[self.row][index..]
@@ -256,6 +340,10 @@ impl Editor {
     }
 
     pub fn delete(&mut self) {
+        if self.col == self.line_char_count() && self.row + 1 >= self.lines.len() {
+            return;
+        }
+        self.push_undo();
         if self.col < self.line_char_count() {
             let index = self.byte_index();
             let length = self.lines[self.row][index..]
@@ -503,6 +591,22 @@ mod tests {
         editor.home();
         editor.delete();
         assert_eq!(editor.lines, vec!["A Café", "econ"]);
+        assert!(editor.dirty);
+    }
+
+    #[test]
+    fn undo_restores_the_previous_buffer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("entry.md");
+        fs::write(&path, "Original\n").unwrap();
+
+        let mut editor = Editor::open(&entry_for(&path)).unwrap();
+        editor.end();
+        editor.insert_str(" changed");
+        assert_eq!(editor.lines[0], "Original changed");
+
+        editor.undo();
+        assert_eq!(editor.lines[0], "Original");
         assert!(editor.dirty);
     }
 

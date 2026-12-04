@@ -40,3 +40,6 @@ Thumbs.db
 
 # Superpowers scratch
 .superpowers/
+
+# Monospace Design TUI backups
+.monospace-tui/

@@ -4,10 +4,10 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Wrap};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::App;
+use crate::app::{App, BusyState, Focus};
 use crate::content::{section, split_sections, strip_leading_heading};
 use crate::markdown::render_markdown;
 use crate::model::EntryType;
@@ -24,7 +24,18 @@ const TAB_FILTERS: [Option<EntryType>; 5] = [
 const DM_KEYS: [&str; 4] = ["Atmosphere", "Hazards", "Hooks", "Sounds"];
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
-    let palette = Palette::for_mode(app.theme);
+    let mut palette = if app.monochrome {
+        Palette::monochrome()
+    } else {
+        Palette::for_name(app.palette, app.theme)
+    };
+    if app.transparent {
+        palette.background = ratatui::style::Color::Reset;
+    }
+    app.compact = frame.area().width < 80;
+    if !app.compact {
+        app.compact_detail = false;
+    }
     frame.render_widget(
         Block::default().style(
             Style::default()
@@ -34,22 +45,31 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         frame.area(),
     );
 
+    let footer_height = if frame.area().width >= 120 { 2 } else { 1 };
     let [header_area, tabs_area, main_area, footer_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(footer_height),
     ])
     .areas(frame.area());
 
     draw_header(frame, header_area, palette);
     draw_tabs(frame, tabs_area, app, palette);
 
-    let [sidebar_area, content_area] =
-        Layout::horizontal([Constraint::Percentage(38), Constraint::Min(24)]).areas(main_area);
+    if app.compact {
+        if app.compact_detail && app.selected_entry().is_some() {
+            draw_compact_detail(frame, main_area, app, palette);
+        } else {
+            draw_sidebar(frame, main_area, app, palette);
+        }
+    } else {
+        let [sidebar_area, content_area] =
+            Layout::horizontal([Constraint::Percentage(38), Constraint::Min(24)]).areas(main_area);
 
-    draw_sidebar(frame, sidebar_area, app, palette);
-    draw_content(frame, content_area, app, palette);
+        draw_sidebar(frame, sidebar_area, app, palette);
+        draw_content(frame, content_area, app, palette);
+    }
     draw_footer(frame, footer_area, app, palette);
 
     if app.show_help {
@@ -58,20 +78,51 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, palette: Palette) {
-    let line = Line::from(vec![
-        Span::styled(
-            " Lore ",
-            Style::default()
-                .fg(palette.primary_foreground)
-                .bg(palette.primary)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("  read-aloud companion", Style::default().fg(palette.muted)),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+    let mut spans = vec![Span::styled(
+        " Lore ",
+        Style::default()
+            .fg(palette.primary_foreground)
+            .bg(palette.primary)
+            .add_modifier(Modifier::BOLD),
+    )];
+    if area.width >= 60 {
+        spans.push(Span::styled(
+            "  read-aloud companion",
+            Style::default().fg(palette.muted),
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 fn draw_tabs(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
+    if area.width < 80 {
+        let index = TAB_FILTERS
+            .iter()
+            .position(|filter| *filter == app.filter)
+            .unwrap_or(0);
+        app.layout.tabs = vec![area];
+        let left = format!("‹ {} ›  {}/5", TAB_LABELS[index], index + 1);
+        let right = "[ ]";
+        let used =
+            UnicodeWidthStr::width(left.as_str()) as u16 + UnicodeWidthStr::width(right) as u16;
+        let pad = area.width.saturating_sub(used) as usize;
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(
+                    left,
+                    Style::default()
+                        .fg(palette.primary_foreground)
+                        .bg(palette.primary)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(" ".repeat(pad), Style::default()),
+                Span::styled(right, Style::default().fg(palette.muted)),
+            ])),
+            area,
+        );
+        return;
+    }
+
     let areas = Layout::horizontal([Constraint::Fill(1); 5]).split(area);
     app.layout.tabs = areas.to_vec();
 
@@ -85,8 +136,13 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
         } else {
             Style::default().fg(palette.muted)
         };
+        let text = if active {
+            format!("[{label}]")
+        } else {
+            (*label).to_string()
+        };
         frame.render_widget(
-            Paragraph::new(*label)
+            Paragraph::new(text)
                 .style(style)
                 .alignment(Alignment::Center),
             areas[index],
@@ -94,56 +150,77 @@ fn draw_tabs(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
     }
 }
 
+fn draw_compact_detail(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
+    frame.render_widget(Clear, area);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(palette.primary))
+        .title(Line::from(vec![
+            Span::styled(
+                " ▸ Detail ",
+                Style::default()
+                    .fg(palette.primary_foreground)
+                    .bg(palette.primary)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("· Esc back ", Style::default().fg(palette.muted)),
+        ]))
+        .style(Style::default().bg(palette.background));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    draw_content(frame, inner, app, palette);
+}
+
 fn draw_sidebar(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
     let [search_area, list_area] =
-        Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(area);
+        Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
 
     app.layout.search = search_area;
-    let search_block = Block::default()
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(palette.border))
-        .title(Span::styled(
-            " / Search ",
-            Style::default().fg(if app.search_mode {
-                palette.accent
-            } else {
-                palette.muted
-            }),
-        ));
-    let search_inner = search_block.inner(search_area);
-    frame.render_widget(search_block, search_area);
-
+    let mut search_spans = vec![Span::styled(
+        "/ ",
+        Style::default().fg(if app.search_mode {
+            palette.accent
+        } else {
+            palette.muted
+        }),
+    )];
     if app.query.is_empty() {
-        frame.render_widget(
-            Paragraph::new("type to filter by name or tag")
-                .style(
-                    Style::default()
-                        .fg(palette.muted)
-                        .add_modifier(Modifier::ITALIC),
-                )
-                .wrap(Wrap { trim: true }),
-            search_inner,
-        );
+        search_spans.push(Span::styled(
+            "Search…",
+            Style::default()
+                .fg(palette.muted)
+                .add_modifier(Modifier::ITALIC),
+        ));
     } else {
-        frame.render_widget(
-            Paragraph::new(app.query.as_str()).style(Style::default().fg(palette.foreground)),
-            search_inner,
-        );
+        search_spans.push(Span::styled(
+            app.query.clone(),
+            Style::default().fg(palette.foreground),
+        ));
     }
+    frame.render_widget(Paragraph::new(Line::from(search_spans)), search_area);
 
-    if app.search_mode && search_inner.height > 0 {
-        let offset = UnicodeWidthStr::width(app.query.as_str()) as u16;
-        let x = (search_inner.x + offset).min(search_inner.right().saturating_sub(1));
-        frame.set_cursor_position((x, search_inner.y));
+    if app.search_mode && search_area.height > 0 {
+        let offset = 2 + UnicodeWidthStr::width(app.query.as_str()) as u16;
+        let x = (search_area.x + offset).min(search_area.right().saturating_sub(1));
+        frame.set_cursor_position((x, search_area.y));
     }
 
     let count = app.result_count();
+    let focus_marker = if app.focus == Focus::List { "▸" } else { " " };
     let list_block = Block::default()
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(palette.border))
+        .border_style(Style::default().fg(if app.focus == Focus::List {
+            palette.primary
+        } else {
+            palette.border
+        }))
         .title(Span::styled(
-            format!(" Entries · {count} "),
-            Style::default().fg(palette.muted),
+            format!("{focus_marker} Entries · {count} "),
+            Style::default().fg(if app.focus == Focus::List {
+                palette.foreground
+            } else {
+                palette.muted
+            }),
         ));
     let list_inner = list_block.inner(list_area);
     app.layout.list = list_inner;
@@ -170,7 +247,7 @@ fn draw_sidebar(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
                 .bg(palette.primary)
                 .add_modifier(Modifier::BOLD),
         )
-        .highlight_symbol("› ");
+        .highlight_symbol("▸ ");
 
     frame.render_stateful_widget(list, list_area, &mut app.list_state);
 
@@ -257,7 +334,18 @@ fn draw_content(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) 
     let [title_area, body_area] =
         Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
 
+    let focus_marker = if app.focus == Focus::Detail {
+        "▸ "
+    } else {
+        "  "
+    };
     let mut title_lines = vec![Line::from(vec![
+        Span::styled(
+            focus_marker,
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(
             format!("{}  ", entry.entry_type.icon()),
             Style::default().fg(palette.accent),
@@ -322,6 +410,7 @@ fn italicize(lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
 }
 
 fn draw_editor(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
+    let saving = app.busy == Some(BusyState::Saving);
     let Some(editor) = app.editor.as_mut() else {
         return;
     };
@@ -333,13 +422,24 @@ fn draw_editor(frame: &mut Frame, area: Rect, app: &mut App, palette: Palette) {
     ])
     .areas(area);
 
-    let dirty_marker = if editor.dirty { " *" } else { "" };
+    let dirty_marker = if saving {
+        " ⠹ saving"
+    } else if editor.dirty {
+        " ●"
+    } else {
+        ""
+    };
+    let focus_marker = if app.focus == Focus::Detail {
+        "▸ "
+    } else {
+        "  "
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(palette.accent))
         .title(Span::styled(
             format!(
-                " Editing · {}{} · Ctrl+S save · Esc cancel ",
+                "{focus_marker}Editing · {}{} · Ctrl+S save · Esc cancel ",
                 editor.name, dirty_marker
             ),
             Style::default()
@@ -428,7 +528,7 @@ fn draw_placeholder(frame: &mut Frame, area: Rect, app: &App, palette: Palette) 
                 )),
                 Line::default(),
                 Line::from(Span::styled(
-                    "Press r to reload · h for help · q to quit",
+                    "Press r to reload · ? for help · q to quit",
                     Style::default().fg(palette.muted),
                 )),
             ],
@@ -473,64 +573,112 @@ fn draw_placeholder(frame: &mut Frame, area: Rect, app: &App, palette: Palette) 
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
-    let mut spans = if app.editor.is_some() {
-        vec![
-            Span::styled(" Ctrl+S ", Style::default().fg(palette.accent)),
-            Span::styled("Save  ", Style::default().fg(palette.muted)),
-            Span::styled("Esc ", Style::default().fg(palette.accent)),
-            Span::styled("Cancel  ", Style::default().fg(palette.muted)),
-            Span::styled("←↑↓→ ", Style::default().fg(palette.accent)),
-            Span::styled("Move  ", Style::default().fg(palette.muted)),
-            Span::styled("type ", Style::default().fg(palette.accent)),
-            Span::styled("Edit", Style::default().fg(palette.muted)),
-        ]
-    } else {
-        vec![
-            Span::styled(" q ", Style::default().fg(palette.accent)),
-            Span::styled("Quit  ", Style::default().fg(palette.muted)),
-            Span::styled("/ ", Style::default().fg(palette.accent)),
-            Span::styled("Search  ", Style::default().fg(palette.muted)),
-            Span::styled("↑↓ ", Style::default().fg(palette.accent)),
-            Span::styled("Move  ", Style::default().fg(palette.muted)),
-            Span::styled("e ", Style::default().fg(palette.accent)),
-            Span::styled("Edit  ", Style::default().fg(palette.muted)),
-            Span::styled("t ", Style::default().fg(palette.accent)),
-            Span::styled("Theme  ", Style::default().fg(palette.muted)),
-            Span::styled("h ", Style::default().fg(palette.accent)),
-            Span::styled("Help", Style::default().fg(palette.muted)),
-        ]
-    };
+    let compact = area.width < 80;
+    let mut actions = Vec::new();
 
+    if app.editor.is_some() {
+        actions.extend(key_pair("Ctrl+S", "Save", palette));
+        actions.extend(key_pair("Esc", "Cancel", palette));
+        actions.extend(key_pair("Ctrl+Z", "Undo", palette));
+        actions.extend(key_pair("Ctrl+Q", "Quit", palette));
+    } else if app.show_help {
+        actions.extend(key_pair("Esc", "Close", palette));
+        actions.extend(key_pair("?", "Close", palette));
+    } else if compact && app.compact_detail {
+        actions.extend(key_pair("?", "Help", palette));
+        actions.extend(key_pair("↑↓", "Scroll", palette));
+        actions.extend(key_pair("Esc", "Back", palette));
+        actions.extend(key_pair("q", "Quit", palette));
+    } else if compact {
+        actions.extend(key_pair("?", "Help", palette));
+        actions.extend(key_pair("/", "Search", palette));
+        actions.extend(key_pair("Enter", "Open", palette));
+        actions.extend(key_pair("q", "Quit", palette));
+    } else {
+        actions.extend(key_pair("?", "Help", palette));
+        actions.extend(key_pair("/", "Search", palette));
+        actions.extend(key_pair("e", "Edit", palette));
+        actions.extend(key_pair("r", "Reload", palette));
+        actions.extend(key_pair("t", "Theme", palette));
+        actions.extend(key_pair("p", "Palette", palette));
+        actions.extend(key_pair("q", "Quit", palette));
+        actions.extend(key_pair("Tab", "Pane", palette));
+    }
+
+    let mut meta = Vec::new();
+    if let Some(label) = app.busy_text() {
+        meta.push(Span::styled(
+            format!("  {}{label}", app.spinner()),
+            Style::default().fg(palette.accent),
+        ));
+    }
+    if app.editor.is_none() && !app.show_help && !compact {
+        meta.extend(key_pair("↑↓", "Move", palette));
+        meta.extend(key_pair("PgUp/PgDn", "Scroll", palette));
+        meta.extend(key_pair("g/G", "Top/Bottom", palette));
+        meta.push(Span::styled(
+            format!("{} focused", focus_label(app.focus)),
+            Style::default().fg(palette.muted),
+        ));
+    }
     if app.theme == crate::theme::ThemeMode::Dark && app.editor.is_none() {
-        spans.push(Span::styled("  · dark", Style::default().fg(palette.muted)));
+        meta.push(Span::styled("  · dark", Style::default().fg(palette.muted)));
     }
     if let Some(status) = &app.status {
-        spans.push(Span::styled(
+        meta.push(Span::styled(
             format!("  ✓ {status}"),
             Style::default().fg(palette.success),
         ));
     }
     if !app.warnings.is_empty() {
-        spans.push(Span::styled(
+        meta.push(Span::styled(
             format!("  ! {} warning(s)", app.warnings.len()),
             Style::default().fg(palette.warning),
         ));
     }
 
+    let mut lines = vec![Line::from(actions)];
+    if area.height >= 2 {
+        lines.push(Line::from(meta));
+    } else if !meta.is_empty() {
+        lines[0].spans.push(Span::styled("  ", Style::default()));
+        lines[0].spans.extend(meta);
+    }
+
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(palette.selection)),
+        Paragraph::new(Text::from(lines)).style(Style::default().bg(palette.selection)),
         area,
     );
+}
+
+fn key_pair<'a>(key: &'a str, action: &'a str, palette: Palette) -> [Span<'a>; 2] {
+    [
+        Span::styled(format!("{key} "), Style::default().fg(palette.accent)),
+        Span::styled(format!("{action}  "), Style::default().fg(palette.muted)),
+    ]
+}
+
+fn focus_label(focus: Focus) -> &'static str {
+    match focus {
+        Focus::Tabs => "Tabs",
+        Focus::List => "List",
+        Focus::Detail => "Detail",
+    }
 }
 
 fn draw_help(frame: &mut Frame, app: &mut App, palette: Palette) {
     let area = centered(frame.area(), 72, 30);
     app.layout.help = Some(area);
 
+    for cell in &mut frame.buffer_mut().content {
+        cell.modifier.insert(Modifier::DIM);
+    }
     frame.render_widget(Clear, area);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Double)
         .border_style(Style::default().fg(palette.primary))
+        .title_alignment(Alignment::Center)
         .title(Span::styled(
             " Lore — Help ",
             Style::default()
@@ -538,7 +686,14 @@ fn draw_help(frame: &mut Frame, app: &mut App, palette: Palette) {
                 .add_modifier(Modifier::BOLD),
         ))
         .style(Style::default().bg(palette.background));
-    let inner = block.inner(area);
+    let block_inner = block.inner(area);
+    let pad_y = u16::from(area.height >= 28);
+    let inner = Rect::new(
+        block_inner.x + 2,
+        block_inner.y + pad_y,
+        block_inner.width.saturating_sub(4),
+        block_inner.height.saturating_sub(pad_y * 2),
+    );
     frame.render_widget(block, area);
 
     let mut lines = vec![
@@ -548,37 +703,44 @@ fn draw_help(frame: &mut Frame, app: &mut App, palette: Palette) {
                 .fg(palette.accent)
                 .add_modifier(Modifier::BOLD),
         )),
-        help_line("↑ / ↓ or j / k", "select entry", palette),
-        help_line("click", "select entry", palette),
-        help_line("/", "search by name or tag across all types", palette),
-        help_line("Enter / Esc", "leave search / clear search", palette),
         help_line(
-            "click tabs",
-            "All / Areas / NPCs / Groups / Objects",
+            "↑ / ↓ or j / k",
+            "select entry when the list is focused",
             palette,
         ),
-        help_line("PgUp / PgDn", "scroll the read-aloud text", palette),
-        Line::default(),
+        help_line("h / l or [ / ]", "previous / next type tab", palette),
+        help_line(
+            "Tab / Shift+Tab",
+            "move focus between tabs, list, detail",
+            palette,
+        ),
+        help_line("g g / G", "top / bottom of the list", palette),
+        help_line("Ctrl+D / Ctrl+U", "half-page scroll", palette),
+        help_line("PgUp / PgDn", "scroll the selected entry", palette),
+        Line::from(Span::styled(
+            "Actions",
+            Style::default()
+                .fg(palette.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        help_line("/", "search by name or tag across all types", palette),
+        help_line("Enter / Esc", "leave search / clear search", palette),
+        help_line("e", "edit the selected entry", palette),
+        help_line("r / F5", "reload content from disk", palette),
+        help_line("t", "toggle light/dark theme", palette),
+        help_line("p", "cycle the Mono named palette", palette),
+        help_line("? / F1", "toggle this help", palette),
+        help_line("q / Ctrl+Q", "quit", palette),
+        help_line("Esc / F3", "clear search or go back", palette),
         Line::from(Span::styled(
             "Editing",
             Style::default()
                 .fg(palette.accent)
                 .add_modifier(Modifier::BOLD),
         )),
-        help_line("e", "edit the selected entry", palette),
         help_line("Ctrl+S", "save changes to the source file", palette),
         help_line("Esc", "cancel editing (press twice to discard)", palette),
-        Line::default(),
-        Line::from(Span::styled(
-            "General",
-            Style::default()
-                .fg(palette.accent)
-                .add_modifier(Modifier::BOLD),
-        )),
-        help_line("t", "toggle light/dark theme", palette),
-        help_line("r", "reload content from disk", palette),
-        help_line("h / ? / F1", "toggle this help", palette),
-        help_line("q / Ctrl+C", "quit", palette),
+        help_line("Ctrl+Z", "undo", palette),
     ];
 
     if !app.warnings.is_empty() {

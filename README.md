@@ -70,24 +70,39 @@ By default Lore reads `~/.lore/content/`. To use a different library:
 lore --content-dir ./my-campaign
 ```
 
+To leave the terminal's own background visible:
+
+```bash
+lore --transparent
+```
+
+The same can be set persistently with `"background": "terminal"` in `~/.lore/config.json`.
+
 ### Navigation
 
 | Key | Action |
 |-----|--------|
 | Click tab | Filter by All, Areas, NPCs, Groups, Objects |
-| `up` / `down` or `j` / `k` | Navigate entry list |
-| `PgUp` / `PgDn` | Scroll the entry text |
+| `up` / `down` or `j` / `k` | Navigate the entry list when it is focused |
+| `h` / `l` or `[` / `]` | Previous / next type tab |
+| `Tab` / `Shift+Tab` | Move focus between tabs, list, and detail |
+| `gg` / `G`, `Home` / `End` | Top / bottom of the entry list |
+| `PgUp` / `PgDn`, `F7` / `F8`, `Ctrl+D` / `Ctrl+U` | Scroll the entry text |
 | `/` | Focus search |
-| `Enter` | Leave search |
-| `Esc` | Clear search / close help |
+| `Enter` | Leave search; open the detail overlay in compact mode |
+| `Esc` / `F3` | Clear search / close the detail overlay or help |
 | `e` | Edit the selected entry |
 | `Ctrl+S` | Save edits to the source file |
+| `Ctrl+Z` | Undo the last edit |
 | `t` | Toggle light/dark theme |
-| `r` | Reload content from disk |
-| `h` / `?` / `F1` | Help |
-| `q` / `Ctrl+C` | Quit |
+| `p` | Cycle the named Mono palette |
+| `r` / `F5` | Reload content from disk |
+| `?` / `F1` | Help |
+| `q` / `Ctrl+Q` | Quit |
 
 Mouse clicks select entries and switch tabs. The scroll wheel moves the list or the entry text, depending on where the pointer is.
+
+At terminal widths below 80 columns, the list fills the main area and `Enter` opens the selected entry as a full-width overlay; `Esc` returns to the list. At 120 columns and wider, the footer expands to two rows.
 
 ### Search
 
@@ -95,7 +110,7 @@ Type in the search box to filter by name or tag. Search always covers every entr
 
 ### Editing
 
-Press `e` on a selected entry to edit its body in place. The editor supports normal cursor movement, insertion, deletion, and multi-line text. Press `Ctrl+S` to save or `Esc` to cancel. If there are unsaved changes, the first `Esc` asks for confirmation and the second discards them.
+Press `e` on a selected entry to edit its body in place. The editor supports normal cursor movement, insertion, deletion, undo with `Ctrl+Z`, and multi-line text. `Ctrl+C` / `Ctrl+X` copy or cut the current line, and `Ctrl+V` pastes at the cursor. Press `Ctrl+S` to save or `Esc` to cancel. If there are unsaved changes, the first `Esc` asks for confirmation and the second discards them.
 
 Saving writes back to the entry's original file:
 
@@ -104,7 +119,7 @@ Saving writes back to the entry's original file:
 
 ### Theme
 
-Toggle light/dark mode with `t`. The choice is saved to `~/.lore/config.json`.
+Lore starts in the Monospace Design TUI **Default** dark palette. Toggle light/dark mode with `t`, or cycle the named Mono palettes (Default, Monochrome, OS/2, Turbo Pascal, Amber, Green, Airlock) with `p`; both choices are saved to `~/.lore/config.json`. When `NO_COLOR`, `CLICOLOR=0`, or `TERM=dumb` is set, Lore uses an attribute-only Monochrome palette. `NO_MOTION` / `REDUCE_MOTION` freeze the busy spinner.
 
 ## Content Structure
 

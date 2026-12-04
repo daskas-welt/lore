@@ -223,30 +223,54 @@ fn value_as_text(value: &Value) -> String {
 /// Load every supported file from one directory. Bad files become warnings.
 pub fn load_entries_from_dir(directory: &Path) -> LoadResult {
     let mut result = LoadResult::default();
-    let Ok(read_dir) = fs::read_dir(directory) else {
-        return result;
-    };
+    for file in collect_files(directory) {
+        match parse_file(&file) {
+            Ok(entry) => result.entries.push(entry),
+            Err(error) => result.warnings.push(format!("{}: {error}", file.display())),
+        }
+    }
+    result
+}
 
+fn collect_files(directory: &Path) -> Vec<PathBuf> {
+    let Ok(read_dir) = fs::read_dir(directory) else {
+        return Vec::new();
+    };
     let mut files: Vec<PathBuf> = read_dir
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.is_file() && is_supported(path))
         .collect();
     files.sort();
-
-    for file in files {
-        match parse_file(&file) {
-            Ok(entry) => result.entries.push(entry),
-            Err(error) => result.warnings.push(format!("{}: {error}", file.display())),
-        }
-    }
-
-    result
+    files
 }
 
 /// Load every entry below a content root.
 pub fn load_all_entries(content_dir: &Path) -> LoadResult {
-    load_entries(content_dir, None)
+    load_all_entries_with_progress(content_dir, |_, _| {})
+}
+
+/// Load every entry below a content root, reporting `(done, total)` per file.
+pub fn load_all_entries_with_progress(
+    content_dir: &Path,
+    mut progress: impl FnMut(usize, usize),
+) -> LoadResult {
+    let mut files = Vec::new();
+    for entry_type in EntryType::ALL {
+        files.extend(collect_files(&content_dir.join(entry_type.dir_name())));
+    }
+
+    let total = files.len();
+    progress(0, total);
+    let mut result = LoadResult::default();
+    for (index, file) in files.into_iter().enumerate() {
+        match parse_file(&file) {
+            Ok(entry) => result.entries.push(entry),
+            Err(error) => result.warnings.push(format!("{}: {error}", file.display())),
+        }
+        progress(index + 1, total);
+    }
+    result
 }
 
 /// Load entries of one type below a content root.
@@ -438,6 +462,24 @@ mod tests {
         fs::write(&path, r#"{"name":"Tagged","type":"area","tags":"solo"}"#).unwrap();
         let entry = parse_file(&path).unwrap();
         assert_eq!(entry.tags, vec!["solo"]);
+    }
+
+    #[test]
+    fn load_reports_progress_per_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("areas")).unwrap();
+        fs::create_dir_all(tmp.path().join("npcs")).unwrap();
+        fs::write(tmp.path().join("areas/a.md"), "# A\n").unwrap();
+        fs::write(tmp.path().join("npcs/b.md"), "# B\n").unwrap();
+
+        let mut events = Vec::new();
+        let result = load_all_entries_with_progress(tmp.path(), |done, total| {
+            events.push((done, total));
+        });
+
+        assert_eq!(result.entries.len(), 2);
+        assert_eq!(events.first(), Some(&(0, 2)));
+        assert_eq!(events.last(), Some(&(2, 2)));
     }
 
     #[test]

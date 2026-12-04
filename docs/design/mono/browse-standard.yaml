@@ -1,0 +1,70 @@
+kind: screen
+id: lore-browse-standard
+title: "Lore \u2014 Browse"
+purpose: Browse and read aloud descriptions by type at 120x40
+regions:
+- id: region_a
+  type: region_a
+  role: entry-list
+- id: region_b
+  type: region_b
+  role: read-aloud-detail
+- id: footer
+  type: footer
+  role: commands
+components:
+- id: entry-list
+  type: list
+  region: region_a
+  purpose: searchable entries grouped by type
+- id: detail
+  type: detail
+  region: region_b
+  purpose: title
+  tags: null
+  read-aloud callout: null
+  body: null
+  DM sections: null
+actions:
+- id: open
+  label: Open Entry
+  target: entry-list
+  kind: selection_local
+- id: edit
+  label: Edit Entry
+  target: detail
+  kind: selection_local
+- id: search
+  label: Search
+  target: entry-list
+  kind: global
+focus:
+  default_target: entry-list
+  focus_order:
+  - entry-list
+  - detail
+footer_keys:
+- key: '?'
+  label: Help
+  scope: screen
+- key: /
+  label: Search
+  scope: screen
+- key: e
+  label: Edit
+  scope: detail
+- key: r
+  label: Reload
+  scope: screen
+- key: t
+  label: Theme
+  scope: screen
+- key: q
+  label: Quit
+  scope: screen
+source:
+  kind: manual
+  inputs: []
+status: draft
+version: 0.3.0
+archetype: hybrid

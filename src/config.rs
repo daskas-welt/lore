@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::model::EntryType;
-use crate::theme::ThemeMode;
+use crate::theme::{PaletteName, ThemeMode};
 
 /// Locations used by Lore. `root` is normally `~/.lore`.
 #[derive(Debug, Clone)]
 pub struct Config {
     root: PathBuf,
     content_dir: Option<PathBuf>,
+    transparent: bool,
 }
 
 impl Config {
@@ -31,6 +32,7 @@ impl Config {
         Self {
             root: root.into(),
             content_dir: None,
+            transparent: false,
         }
     }
 
@@ -38,6 +40,27 @@ impl Config {
     pub fn with_content_dir(mut self, content_dir: impl Into<PathBuf>) -> Self {
         self.content_dir = Some(content_dir.into());
         self
+    }
+
+    /// Leave the terminal background unpainted (`--transparent` or
+    /// `"background": "terminal"` in config).
+    pub fn with_transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self
+    }
+
+    pub fn transparent(&self) -> bool {
+        if self.transparent {
+            return true;
+        }
+        self.read_config_object()
+            .and_then(|object| {
+                object
+                    .get("background")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .is_some_and(|value| value.eq_ignore_ascii_case("terminal"))
     }
 
     pub fn root(&self) -> &Path {
@@ -64,13 +87,13 @@ impl Config {
         Ok(())
     }
 
-    /// Read the persisted theme. Missing or malformed config means light.
+    /// Read the persisted theme. Missing or malformed config means the default.
     pub fn theme(&self) -> ThemeMode {
         let Ok(raw) = fs::read_to_string(self.config_file()) else {
-            return ThemeMode::Light;
+            return ThemeMode::default();
         };
         let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-            return ThemeMode::Light;
+            return ThemeMode::default();
         };
         value
             .get("theme")
@@ -92,6 +115,34 @@ impl Config {
         fs::write(self.config_file(), format!("{pretty}\n"))
     }
 
+    /// Read the persisted palette. Missing or malformed config means Default.
+    pub fn palette(&self) -> PaletteName {
+        let Ok(raw) = fs::read_to_string(self.config_file()) else {
+            return PaletteName::default();
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+            return PaletteName::default();
+        };
+        value
+            .get("palette")
+            .and_then(Value::as_str)
+            .and_then(PaletteName::parse)
+            .unwrap_or_default()
+    }
+
+    /// Persist the palette, preserving unrelated config keys.
+    pub fn set_palette(&self, name: PaletteName) -> io::Result<()> {
+        fs::create_dir_all(&self.root)?;
+        let mut object = self.read_config_object().unwrap_or_default();
+        object.insert(
+            "palette".to_string(),
+            Value::String(name.as_str().to_string()),
+        );
+        let pretty =
+            serde_json::to_string_pretty(&Value::Object(object)).map_err(io::Error::other)?;
+        fs::write(self.config_file(), format!("{pretty}\n"))
+    }
+
     fn read_config_object(&self) -> Option<Map<String, Value>> {
         let raw = fs::read_to_string(self.config_file()).ok()?;
         match serde_json::from_str::<Value>(&raw).ok()? {
@@ -107,10 +158,10 @@ mod tests {
     use crate::model::EntryType;
 
     #[test]
-    fn missing_config_defaults_to_light() {
+    fn missing_config_defaults_to_dark() {
         let tmp = tempfile::tempdir().unwrap();
         let config = Config::at(tmp.path());
-        assert_eq!(config.theme(), ThemeMode::Light);
+        assert_eq!(config.theme(), ThemeMode::Dark);
     }
 
     #[test]
@@ -131,11 +182,38 @@ mod tests {
     }
 
     #[test]
-    fn malformed_config_defaults_to_light() {
+    fn malformed_config_defaults_to_dark() {
         let tmp = tempfile::tempdir().unwrap();
         let config = Config::at(tmp.path());
         fs::write(config.config_file(), "{not json").unwrap();
-        assert_eq!(config.theme(), ThemeMode::Light);
+        assert_eq!(config.theme(), ThemeMode::Dark);
+    }
+
+    #[test]
+    fn transparent_background_can_be_set_by_flag_or_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config::at(tmp.path());
+        assert!(!config.transparent());
+        assert!(config.clone().with_transparent(true).transparent());
+
+        fs::write(config.config_file(), r#"{"background":"terminal"}"#).unwrap();
+        assert!(config.transparent());
+    }
+
+    #[test]
+    fn palette_round_trips_and_preserves_theme() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = Config::at(tmp.path());
+        assert_eq!(config.palette(), PaletteName::Default);
+
+        config.set_theme(ThemeMode::Dark).unwrap();
+        config.set_palette(PaletteName::Amber).unwrap();
+
+        assert_eq!(config.palette(), PaletteName::Amber);
+        assert_eq!(config.theme(), ThemeMode::Dark);
+        let raw = fs::read_to_string(config.config_file()).unwrap();
+        assert!(raw.contains("amber"));
+        assert!(raw.contains("dark"));
     }
 
     #[test]

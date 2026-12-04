@@ -12,6 +12,7 @@ Usage:
 
 Options:
   --content-dir <PATH>  Read entries from PATH instead of ~/.lore/content
+  --transparent         Leave the terminal background unpainted
   -h, --help            Show this help
   -V, --version         Show the version
 ";
@@ -36,6 +37,9 @@ fn main() -> ExitCode {
                     return ExitCode::from(2);
                 };
                 config = config.with_content_dir(PathBuf::from(path));
+            }
+            "--transparent" => {
+                config = config.with_transparent(true);
             }
             unknown => {
                 eprintln!("lore: unknown argument '{unknown}'\n\n{USAGE}");

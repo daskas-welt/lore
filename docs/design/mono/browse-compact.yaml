@@ -1,0 +1,55 @@
+kind: screen
+id: lore-browse-compact
+title: "Lore \u2014 Compact"
+purpose: Single-pane entry list at 40x24 with detail overlay
+regions:
+- id: region_b
+  type: region_b
+  role: entry-list
+- id: footer
+  type: footer
+  role: commands
+components:
+- id: entry-list
+  type: list
+  region: region_b
+  purpose: searchable entries
+  full width: null
+- id: detail-overlay
+  type: detail
+  region: region_b
+  purpose: selected entry
+  overlay: null
+actions:
+- id: open
+  label: Open Entry
+  target: entry-list
+  kind: selection_local
+- id: search
+  label: Search
+  target: entry-list
+  kind: global
+focus:
+  default_target: entry-list
+  focus_order:
+  - entry-list
+  - detail-overlay
+footer_keys:
+- key: '?'
+  label: Help
+  scope: screen
+- key: /
+  label: Search
+  scope: screen
+- key: Enter
+  label: Open
+  scope: list
+- key: q
+  label: Quit
+  scope: screen
+source:
+  kind: manual
+  inputs: []
+status: draft
+version: 0.3.0
+archetype: hybrid

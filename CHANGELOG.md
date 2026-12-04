@@ -5,6 +5,28 @@ All notable changes to Lore will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Adopted the Monospace Design TUI standard: `TUI-DESIGN.md`, Default palette, semantic color roles, compact/standard/expanded layouts, footer key strips, and focus markers
+- Responsive compact mode below 80 columns: full-width list with an `Enter` detail overlay
+- Keyboard: `h`/`l` and `[`/`]` tab switching, `gg`/`G`, `Ctrl+D`/`Ctrl+U`, `Tab`/`Shift+Tab` focus, F3/F5/F7/F8 duals, `Ctrl+Q`, case-insensitive letters, and editor undo with `Ctrl+Z`
+- Monochrome rendering for `NO_COLOR`, `CLICOLOR=0`, and `TERM=dumb`; `NO_MOTION`/`REDUCE_MOTION` freeze the busy spinner
+- Background startup, reload, and save with a non-blocking spinner, per-file load progress, and stale-result protection
+- Text-entry clipboard: `Ctrl+C` / `Ctrl+X` copy or cut the current line via OSC 52 plus an internal buffer; `Ctrl+V` pastes at the cursor
+- `--transparent` / `"background": "terminal"` leaves the terminal background unpainted
+- Terminal session guard and panic hook that restore the alternate screen, raw mode, and mouse capture
+
+### Changed
+- Dark mode is now the default and uses the Default palette; `t` still toggles light/dark
+- The search field is a one-row entry field; the footer is two rows at 120+ columns
+- `h` no longer opens help; use `?` or F1
+- `Ctrl+C` no longer quits in text inputs; use `q` from the list or `Ctrl+Q` anywhere
+
+### Fixed
+- Reload keeps the current content visible instead of blocking the event loop
+- Save failures keep the editor open with an error message and retry path
+
 ## [0.3.1] - 2026-12-01
 
 ### Fixed
