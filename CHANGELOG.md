@@ -5,7 +5,7 @@ All notable changes to Lore will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-05
 
 ### Added
 - Adopted the Monospace Design TUI standard: `TUI-DESIGN.md`, Default palette, semantic color roles, compact/standard/expanded layouts, footer key strips, and focus markers
@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Monochrome rendering for `NO_COLOR`, `CLICOLOR=0`, and `TERM=dumb`; `NO_MOTION`/`REDUCE_MOTION` freeze the busy spinner
 - Background startup, reload, and save with a non-blocking spinner, per-file load progress, and stale-result protection
 - Text-entry clipboard: `Ctrl+C` / `Ctrl+X` copy or cut the current line via OSC 52 plus an internal buffer; `Ctrl+V` pastes at the cursor
+- Named palette cycling with `p` (Default, Monochrome, OS/2, Turbo Pascal, Amber, Green, Airlock) and persistence
 - `--transparent` / `"background": "terminal"` leaves the terminal background unpainted
 - Terminal session guard and panic hook that restore the alternate screen, raw mode, and mouse capture
 
@@ -26,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Reload keeps the current content visible instead of blocking the event loop
 - Save failures keep the editor open with an error message and retry path
+- Standard-width footer no longer clips status or loading text
+- The editor opens on the first body line instead of the blank separator after frontmatter
+- OSC 52 clipboard writes are emitted by the interactive binary and suppressed from test output
 
 ## [0.3.1] - 2026-12-01
 

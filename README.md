@@ -7,7 +7,7 @@ A read-aloud companion for Dungeon Masters. Browse, search, and display ready-ma
 
 ![Lore TUI - NPC detail view with tags, description, and variants](docs/screenshot.png)
 
-> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, scrollable read-aloud and DM-reference sections, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the bottom bar shows `q Quit`, `/ Search`, `e Edit`, `h Help`, and `t Theme`.
+> **NPCs tab:** Left: searchable entry list; Right: selected entry with tags, markdown description, and variants. Top tabs filter by All / Areas / NPCs / Groups / Objects; the footer shows `? Help`, `/ Search`, `e Edit`, `r Reload`, `t Theme`, `p Palette`, `q Quit`, and `Tab Pane`, with focus and scroll hints on the second row at 120+ columns.
 
 ## About
 
