@@ -102,6 +102,7 @@ pub struct App {
     pub editor: Option<Editor>,
     pub status: Option<String>,
     pub clipboard: String,
+    pub osc52: bool,
     pub focus: Focus,
     pub pending_g: bool,
     pub compact: bool,
@@ -166,6 +167,7 @@ impl App {
             editor: None,
             status: None,
             clipboard: String::new(),
+            osc52: !cfg!(test),
             focus: Focus::default(),
             pending_g: false,
             compact: false,
@@ -710,7 +712,9 @@ impl App {
                         let text = editor.current_line();
                         if !text.is_empty() {
                             self.clipboard = text.clone();
-                            write_osc52(&text);
+                            if self.osc52 {
+                                write_osc52(&text);
+                            }
                             self.status = Some("Copied line".to_string());
                         }
                     }
@@ -720,7 +724,9 @@ impl App {
                         let text = editor.cut_current_line();
                         if !text.is_empty() {
                             self.clipboard = text.clone();
-                            write_osc52(&text);
+                            if self.osc52 {
+                                write_osc52(&text);
+                            }
                             self.status = Some("Cut line".to_string());
                         }
                     }
@@ -782,14 +788,18 @@ impl App {
                 KeyCode::Char('c') | KeyCode::Insert => {
                     if !self.query.is_empty() {
                         self.clipboard = self.query.clone();
-                        write_osc52(&self.query);
+                        if self.osc52 {
+                            write_osc52(&self.query);
+                        }
                         self.status = Some("Copied search".to_string());
                     }
                 }
                 KeyCode::Char('x') => {
                     if !self.query.is_empty() {
                         self.clipboard = self.query.clone();
-                        write_osc52(&self.query);
+                        if self.osc52 {
+                            write_osc52(&self.query);
+                        }
                         self.query.clear();
                         self.selected = 0;
                         self.refresh();
@@ -910,11 +920,8 @@ impl App {
 }
 
 fn write_osc52(text: &str) {
-    use std::io::{IsTerminal, Write};
+    use std::io::Write;
 
-    if !std::io::stdout().is_terminal() {
-        return;
-    }
     let encoded = base64_encode(text.as_bytes());
     let mut stdout = std::io::stdout();
     let _ = write!(stdout, "\x1b]52;c;{encoded}\x07");
