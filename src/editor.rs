@@ -459,7 +459,10 @@ fn split_markdown_prefix(content: &str) -> (String, String) {
         && let Some(end) = rest.find("\n---")
     {
         let mut body_start = 4 + end + 4;
-        if normalized[body_start..].starts_with('\n') {
+        // Skip the blank separator between frontmatter and body so the
+        // editor opens on the first real line. The prefix keeps the blank
+        // line, so saving round-trips the file unchanged.
+        while normalized[body_start..].starts_with('\n') {
             body_start += 1;
         }
         return (
@@ -592,6 +595,23 @@ mod tests {
         editor.delete();
         assert_eq!(editor.lines, vec!["A Café", "econ"]);
         assert!(editor.dirty);
+    }
+
+    #[test]
+    fn editor_skips_blank_line_after_frontmatter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("forest.md");
+        fs::write(
+            &path,
+            "---\nname: Forest\ntype: area\n---\n\n# The Forest\n\nBody.\n",
+        )
+        .unwrap();
+
+        let mut editor = Editor::open(&entry_for(&path)).unwrap();
+        assert_eq!(editor.lines[0], "# The Forest");
+        editor.save().unwrap();
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("---\n\n# The Forest"));
     }
 
     #[test]
