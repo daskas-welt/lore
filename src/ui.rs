@@ -574,6 +574,7 @@ fn draw_placeholder(frame: &mut Frame, area: Rect, app: &App, palette: Palette) 
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
     let compact = area.width < 80;
+    let wide = area.width >= 120;
     let mut actions = Vec::new();
 
     if app.editor.is_some() {
@@ -600,9 +601,13 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
         actions.extend(key_pair("e", "Edit", palette));
         actions.extend(key_pair("r", "Reload", palette));
         actions.extend(key_pair("t", "Theme", palette));
-        actions.extend(key_pair("p", "Palette", palette));
+        if wide {
+            actions.extend(key_pair("p", "Palette", palette));
+        }
         actions.extend(key_pair("q", "Quit", palette));
-        actions.extend(key_pair("Tab", "Pane", palette));
+        if wide {
+            actions.extend(key_pair("Tab", "Pane", palette));
+        }
     }
 
     let mut meta = Vec::new();
@@ -612,17 +617,17 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App, palette: Palette) {
             Style::default().fg(palette.accent),
         ));
     }
-    if app.editor.is_none() && !app.show_help && !compact {
+    if app.editor.is_none() && !app.show_help && wide {
         meta.extend(key_pair("↑↓", "Move", palette));
         meta.extend(key_pair("PgUp/PgDn", "Scroll", palette));
         meta.extend(key_pair("g/G", "Top/Bottom", palette));
         meta.push(Span::styled(
-            format!("{} focused", focus_label(app.focus)),
+            format!("  {} focused", focus_label(app.focus)),
             Style::default().fg(palette.muted),
         ));
-    }
-    if app.theme == crate::theme::ThemeMode::Dark && app.editor.is_none() {
-        meta.push(Span::styled("  · dark", Style::default().fg(palette.muted)));
+        if app.theme == crate::theme::ThemeMode::Dark {
+            meta.push(Span::styled("  · dark", Style::default().fg(palette.muted)));
+        }
     }
     if let Some(status) = &app.status {
         meta.push(Span::styled(
